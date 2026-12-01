@@ -1,0 +1,13 @@
+{
+  "name": "ava-desk",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "dev": "pnpm --filter @ava/desktop dev",
+    "app": "pnpm --filter @ava/desktop tauri dev",
+    "build": "pnpm --filter @ava/desktop build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

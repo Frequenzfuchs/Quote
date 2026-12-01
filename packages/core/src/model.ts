@@ -1,0 +1,191 @@
+/**
+ * Domain model for a Leistungsverzeichnis (LV, bill of quantities).
+ * All money values and quantities are decimal strings ("1234.56") to avoid
+ * floating point errors. Calculation happens in calc.ts with decimal.js.
+ * All prices are NET. Gross values exist only in output (totals, print).
+ */
+
+export type Id = string;
+export type Dec = string;
+
+export interface Discount {
+  /** Nachlass in percent, e.g. "3" = 3 %. Takes precedence over absolute. */
+  percent?: Dec;
+  /** Nachlass as absolute net amount in LV currency. */
+  absolute?: Dec;
+}
+
+export interface Currency {
+  /** ISO code, e.g. "EUR", "KRW", "USD". Free text allowed. */
+  code: string;
+  /** Symbol for output, e.g. "€", "₩", "$". */
+  symbol: string;
+  /** Decimals for amounts (EUR 2, KRW 0). */
+  decimals: number;
+}
+
+/** Display or print in another currency without changing stored prices. */
+export interface DisplayCurrency extends Currency {
+  /** 1 unit of LV currency = rate units of display currency. */
+  rate: Dec;
+}
+
+export interface OzLevel {
+  /** Name of the outline level, e.g. "Abschnitt", "Titel". */
+  name: string;
+  digits: number;
+  step: number;
+}
+
+export interface OzMask {
+  /** 0 to 4 outline levels. */
+  levels: OzLevel[];
+  positionDigits: number;
+  positionStep: number;
+}
+
+export type Din276Edition = "2018" | "2008";
+
+export interface LvSettings {
+  currency: Currency;
+  displayCurrency?: DisplayCurrency;
+  /** VAT rate in percent, freely chosen per LV, e.g. "19", "7", "10", "0". */
+  vatRate: Dec;
+  ozMask: OzMask;
+  /** Names of unit price shares, e.g. ["Material", "Lohn"]. GAEB 90 allows max 4. */
+  priceShareNames: string[];
+  din276Edition: Din276Edition;
+  /** Language code for print and PDF output, e.g. "de", "en", "ko". */
+  printLanguage: string;
+  /** Decimals for unit prices (EP). */
+  unitPriceDecimals: number;
+  /** Decimals for quantities. */
+  quantityDecimals: number;
+}
+
+export interface LvMeta {
+  projectName: string;
+  lvName: string;
+  lvNumber: string;
+  awardType: string;
+  client: string;
+  author: string;
+  remark: string;
+  vobc: string;
+  openingDate?: string;
+  openingTime?: string;
+  openingPlace?: string;
+  bindingPeriodEnd?: string;
+  executionStart?: string;
+  executionEnd?: string;
+  coverTitle?: string;
+  coverSubtitle?: string;
+}
+
+export type PositionKind =
+  | "normal"
+  /** Bedarfsposition ohne Gesamtbetrag (nur EP). */
+  | "contingent"
+  /** Bedarfsposition mit Gesamtbetrag (summed). */
+  | "contingentWithTotal"
+  /** Grundposition, has one or more alternatives below. */
+  | "base"
+  /** Alternativ-/Wahlposition, refers to a base position. Not summed. */
+  | "alternative"
+  /** Zuschlagsposition: percent on surcharged positions above. */
+  | "surcharge";
+
+export interface PositionNode {
+  type: "position";
+  id: Id;
+  oz: string;
+  kind: PositionKind;
+  shortText: string;
+  /** Long text as restricted HTML (p, br, b, i, u, img, span.bt for Bietertextergänzung). */
+  longText: string;
+  quantity: Dec;
+  unit: string;
+  unitPrice: Dec;
+  /** Price shares per priceShareNames, null = no breakdown. Sum must equal unitPrice. */
+  priceShares: Dec[] | null;
+  discount?: Discount;
+  costGroup: string;
+  note: string;
+  bookmark: boolean;
+  /** Bezuschlagte Position: included in the base of following surcharge positions. */
+  surcharged: boolean;
+  /** Zuschlag in percent for kind "surcharge". */
+  surchargePercent?: Dec;
+  /** Freie Menge: bidder enters the quantity. */
+  freeQuantity: boolean;
+  /** Position entfällt: shown struck through, not summed. */
+  omitted: boolean;
+  /** For "alternative": id of the base position. */
+  alternativeTo?: Id;
+  /** Wiederholungsposition: id of the reference position. */
+  repeatOf?: Id;
+  /** Bezugsposition auf Ausführungsbeschreibung: id of the text node. */
+  executionRef?: Id;
+  /** Keep on same page as previous position in print. */
+  keepWithPrevious?: boolean;
+}
+
+export type TextKind = "hint" | "execution" | "preamble";
+
+export interface TextNode {
+  type: "text";
+  id: Id;
+  textKind: TextKind;
+  title: string;
+  longText: string;
+  /** Running number for execution descriptions (Ausführungsbeschreibung 1, 2, ...). */
+  number?: number;
+  bookmark: boolean;
+}
+
+export interface GroupNode {
+  type: "group";
+  id: Id;
+  oz: string;
+  title: string;
+  discount?: Discount;
+  children: LvNode[];
+  bookmark: boolean;
+}
+
+export type LvNode = GroupNode | PositionNode | TextNode;
+
+/** Price entries of one bidder (Preisprüfung). Filled in module 2. */
+export interface BidderPrice {
+  unitPrice?: Dec;
+  quantity?: Dec;
+  priceShares?: Dec[];
+  /** Answers to Bietertextergänzungen, key = bt id inside long text. */
+  bidderTexts?: Record<string, string>;
+}
+
+export interface Bidder {
+  id: Id;
+  name: string;
+  prices: Record<Id, BidderPrice>;
+  /** Discounts per group/position id; key "lv" for the whole LV. */
+  discounts: Record<Id, Discount>;
+  skontoPercent?: Dec;
+}
+
+export interface Lv {
+  format: "ava-desk-lv";
+  formatVersion: 1;
+  id: Id;
+  meta: LvMeta;
+  settings: LvSettings;
+  discount?: Discount;
+  skontoPercent?: Dec;
+  /** Top level nodes: preamble texts first, then groups (or positions if no levels). */
+  nodes: LvNode[];
+  bidders: Bidder[];
+  /** LV variables for quantity take-off (#name). Module 5. */
+  variables: Record<string, Dec>;
+  createdAt: string;
+  modifiedAt: string;
+}

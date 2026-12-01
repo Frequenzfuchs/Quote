@@ -1,0 +1,448 @@
+import { useState } from "react";
+import {
+  CURRENCY_PRESETS, D, formatMoney, formatNumber, maskToString, parseDecimalInput, positions, splitShares, sumShares,
+  type Discount, type GroupNode, type Lv, type LvTotals, type PositionKind, type PositionNode, type TextNode,
+} from "@ava/core";
+import { LANGUAGES, useI18n } from "../i18n";
+import { LongTextEditor } from "./LongTextEditor";
+
+interface Props {
+  lv: Lv;
+  totals: LvTotals;
+  node: PositionNode | GroupNode | TextNode | null;
+  readOnly: boolean;
+  canEditStructure: boolean;
+  canEditPrices: boolean;
+  canEditSettings: boolean;
+  stripPaste: boolean;
+  update: (fn: (lv: Lv) => void) => void;
+}
+
+/* ---------- small field helpers ---------- */
+
+function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <label className={`field ${wide ? "wide" : ""}`}>
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function Text({ value, onChange, disabled, maxLength, multiline }: { value: string; onChange: (v: string) => void; disabled?: boolean; maxLength?: number; multiline?: boolean }) {
+  const [v, setV] = useState(value);
+  const [orig, setOrig] = useState(value);
+  if (value !== orig) {
+    setOrig(value);
+    setV(value);
+  }
+  const commit = () => v !== value && onChange(v);
+  return multiline ? (
+    <textarea value={v} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={commit} rows={3} />
+  ) : (
+    <input value={v} disabled={disabled} maxLength={maxLength} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
+  );
+}
+
+function Num({ value, onChange, disabled, decimals }: { value: string | undefined; onChange: (v: string | undefined) => void; disabled?: boolean; decimals: number }) {
+  const { locale } = useI18n();
+  const shown = value === undefined || value === "" ? "" : formatNumber(value, decimals, locale);
+  const [v, setV] = useState(shown);
+  const [orig, setOrig] = useState(shown);
+  if (shown !== orig) {
+    setOrig(shown);
+    setV(shown);
+  }
+  const commit = () => {
+    if (v.trim() === "") return value !== undefined && onChange(undefined);
+    const p = parseDecimalInput(v);
+    if (p === null) return setV(shown);
+    if (p !== value) onChange(p);
+  };
+  return <input className="num" value={v} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />;
+}
+
+function Check({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /> {label}
+    </label>
+  );
+}
+
+function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: string; disabled?: boolean }[]; active: string; onChange: (id: string) => void }) {
+  return (
+    <div className="prop-tabs">
+      {tabs.map((t) => (
+        <button key={t.id} className={active === t.id ? "on" : ""} disabled={t.disabled} onClick={() => onChange(t.id)}>
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function DiscountFields({ value, onChange, disabled, decimals }: { value?: Discount; onChange: (d?: Discount) => void; disabled?: boolean; decimals: number }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <Field label={t("f.discountPercent")}>
+        <Num value={value?.percent} decimals={2} disabled={disabled} onChange={(v) => onChange(v ? { percent: v } : undefined)} />
+      </Field>
+      <Field label={t("f.discountAbsolute")}>
+        <Num value={value?.absolute} decimals={decimals} disabled={disabled || !!value?.percent} onChange={(v) => onChange(v ? { absolute: v } : undefined)} />
+      </Field>
+    </>
+  );
+}
+
+/* ---------- panels ---------- */
+
+export function PropertiesPanel(p: Props) {
+  const { t } = useI18n();
+  if (!p.node) return <LvProps {...p} />;
+  if (p.node.type === "group") return <GroupProps {...p} node={p.node} />;
+  if (p.node.type === "text") return <TextProps {...p} node={p.node} />;
+  return <PositionProps {...p} node={p.node} />;
+  void t;
+}
+
+function Totals({ lv, totals }: { lv: Lv; totals: LvTotals }) {
+  const { t, locale } = useI18n();
+  const c = lv.settings.currency;
+  const row = (label: string, v: string, strong = false) => (
+    <div className={`sum-row ${strong ? "strong" : ""}`}><span>{label}</span><span>{v}</span></div>
+  );
+  return (
+    <div className="sums">
+      {row(t("sum.subtotal"), formatMoney(totals.subtotal, c, locale))}
+      {!totals.discount.isZero() && row(t("sum.discount"), `- ${formatMoney(totals.discount, c, locale)}`)}
+      {row(t("sum.net"), formatMoney(totals.net, c, locale), true)}
+      {row(t("sum.vat", { rate: formatNumber(lv.settings.vatRate, 1, locale) }), formatMoney(totals.vat, c, locale))}
+      {row(t("sum.gross"), formatMoney(totals.gross, c, locale), true)}
+      {!totals.skonto.isZero() && row(t("sum.skonto"), `- ${formatMoney(totals.skonto, c, locale)}`)}
+      {!totals.skonto.isZero() && row(t("sum.grossAfterSkonto"), formatMoney(totals.grossAfterSkonto, c, locale))}
+    </div>
+  );
+}
+
+function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState("general");
+  const ro = readOnly || !canEditSettings;
+  const m = lv.meta;
+  const s = lv.settings;
+  const setMeta = (k: keyof typeof m) => (v: string) => update((d) => void ((d.meta as unknown as Record<string, string>)[k] = v));
+  const metaField = (k: keyof typeof m, type: "text" | "date" | "time" = "text") => (
+    <Field label={t(`f.${k}`)} key={k}>
+      {type === "text" ? <Text value={(m[k] as string) ?? ""} onChange={setMeta(k)} disabled={ro} /> : <input type={type} value={(m[k] as string) ?? ""} disabled={ro} onChange={(e) => setMeta(k)(e.target.value)} />}
+    </Field>
+  );
+  return (
+    <div className="props">
+      <div className="props-head">{t("node.lv")}</div>
+      <Tabs active={tab} onChange={setTab} tabs={[{ id: "general", label: t("props.general") }, { id: "more", label: t("props.more") }, { id: "settings", label: t("props.settings") }, { id: "prices", label: t("props.prices") }]} />
+      <div className="props-body">
+        {tab === "general" && (
+          <>
+            {metaField("projectName")}
+            {metaField("lvName")}
+            {metaField("lvNumber")}
+            {metaField("awardType")}
+            {metaField("openingDate", "date")}
+            {metaField("openingTime", "time")}
+            {metaField("openingPlace")}
+            {metaField("bindingPeriodEnd", "date")}
+            {metaField("executionStart", "date")}
+            {metaField("executionEnd", "date")}
+          </>
+        )}
+        {tab === "more" && (
+          <>
+            {metaField("client")}
+            {metaField("author")}
+            {metaField("vobc")}
+            <Field label={t("f.remark")} wide>
+              <Text value={m.remark} onChange={setMeta("remark")} disabled={ro} multiline />
+            </Field>
+          </>
+        )}
+        {tab === "settings" && (
+          <>
+            <fieldset>
+              <legend>{t("f.currency")}</legend>
+              <div className="row3">
+                <Field label={t("f.currencyCode")}>
+                  <input list="cur-presets" value={s.currency.code} disabled={ro} onChange={(e) => {
+                    const preset = CURRENCY_PRESETS.find((c) => c.code === e.target.value.toUpperCase());
+                    update((d) => void (d.settings.currency = preset ? { ...preset } : { ...d.settings.currency, code: e.target.value.toUpperCase() }));
+                  }} />
+                  <datalist id="cur-presets">{CURRENCY_PRESETS.map((c) => <option key={c.code} value={c.code} />)}</datalist>
+                </Field>
+                <Field label={t("f.currencySymbol")}>
+                  <Text value={s.currency.symbol} disabled={ro} onChange={(v) => update((d) => void (d.settings.currency.symbol = v))} />
+                </Field>
+                <Field label={t("f.decimals")}>
+                  <input type="number" min={0} max={4} value={s.currency.decimals} disabled={ro} onChange={(e) => update((d) => void (d.settings.currency.decimals = Number(e.target.value)))} />
+                </Field>
+              </div>
+            </fieldset>
+            <div className="row3">
+              <Field label={t("f.vatRate")}>
+                <Num value={s.vatRate} decimals={2} disabled={ro} onChange={(v) => update((d) => void (d.settings.vatRate = v ?? "0"))} />
+              </Field>
+              <Field label={t("f.unitPriceDecimals")}>
+                <input type="number" min={0} max={4} value={s.unitPriceDecimals} disabled={ro} onChange={(e) => update((d) => void (d.settings.unitPriceDecimals = Number(e.target.value)))} />
+              </Field>
+              <Field label={t("f.quantityDecimals")}>
+                <input type="number" min={0} max={4} value={s.quantityDecimals} disabled={ro} onChange={(e) => update((d) => void (d.settings.quantityDecimals = Number(e.target.value)))} />
+              </Field>
+            </div>
+            <div className="row3">
+              <Field label={t("f.din276")}>
+                <select value={s.din276Edition} disabled={ro} onChange={(e) => update((d) => void (d.settings.din276Edition = e.target.value as "2018" | "2008"))}>
+                  <option value="2018">DIN 276:2018-12</option>
+                  <option value="2008">DIN 276-1:2008-12</option>
+                </select>
+              </Field>
+              <Field label={t("f.printLanguage")}>
+                <select value={s.printLanguage} disabled={ro} onChange={(e) => update((d) => void (d.settings.printLanguage = e.target.value))}>
+                  {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+                </select>
+              </Field>
+            </div>
+            <fieldset>
+              <legend>{t("f.ozMask")}: {maskToString(s.ozMask)}</legend>
+              <Field label={t("f.levelCount")}>
+                <select value={s.ozMask.levels.length} disabled={ro || positions(lv).length > 0} onChange={(e) => update((d) => {
+                  const n = Number(e.target.value);
+                  const lv0 = d.settings.ozMask.levels;
+                  d.settings.ozMask.levels = Array.from({ length: n }, (_, i) => lv0[i] ?? { name: `Ebene ${i + 1}`, digits: 2, step: 1 });
+                })}>
+                  {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </Field>
+              <table className="mask">
+                <thead><tr><th /><th>{t("f.levelName")}</th><th>{t("f.digits")}</th><th>{t("f.step")}</th></tr></thead>
+                <tbody>
+                  {s.ozMask.levels.map((l, i) => (
+                    <tr key={i}>
+                      <td>{i + 1}</td>
+                      <td><Text value={l.name} disabled={ro} onChange={(v) => update((d) => void (d.settings.ozMask.levels[i].name = v))} /></td>
+                      <td><input type="number" min={1} max={4} value={l.digits} disabled={ro} onChange={(e) => update((d) => void (d.settings.ozMask.levels[i].digits = Number(e.target.value)))} /></td>
+                      <td><input type="number" min={1} max={100} value={l.step} disabled={ro} onChange={(e) => update((d) => void (d.settings.ozMask.levels[i].step = Number(e.target.value)))} /></td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td>P</td>
+                    <td>{t("node.position")}</td>
+                    <td><input type="number" min={1} max={6} value={s.ozMask.positionDigits} disabled={ro} onChange={(e) => update((d) => void (d.settings.ozMask.positionDigits = Number(e.target.value)))} /></td>
+                    <td><input type="number" min={1} max={1000} value={s.ozMask.positionStep} disabled={ro} onChange={(e) => update((d) => void (d.settings.ozMask.positionStep = Number(e.target.value)))} /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </fieldset>
+            <fieldset>
+              <legend>{t("f.priceShares")}</legend>
+              {s.priceShareNames.map((n, i) => (
+                <div className="share-name" key={i}>
+                  <Text value={n} disabled={ro} onChange={(v) => update((d) => void (d.settings.priceShareNames[i] = v))} />
+                  <button disabled={ro || s.priceShareNames.length <= 1} onClick={() => update((d) => {
+                    d.settings.priceShareNames.splice(i, 1);
+                    positions(d).forEach((p) => p.priceShares?.splice(i, 1));
+                  })}>✕</button>
+                </div>
+              ))}
+              <button disabled={ro || s.priceShareNames.length >= 6} onClick={() => update((d) => {
+                d.settings.priceShareNames.push(`Anteil ${d.settings.priceShareNames.length + 1}`);
+                positions(d).forEach((p) => p.priceShares?.push("0"));
+              })}>+ {t("f.addShare")}</button>
+            </fieldset>
+          </>
+        )}
+        {tab === "prices" && (
+          <>
+            <DiscountFields value={lv.discount} decimals={s.currency.decimals} disabled={readOnly || !canEditSettings} onChange={(d) => update((x) => void (x.discount = d))} />
+            <Field label={t("f.skonto")}>
+              <Num value={lv.skontoPercent} decimals={2} disabled={readOnly || !canEditSettings} onChange={(v) => update((x) => void (x.skontoPercent = v))} />
+            </Field>
+            <Totals lv={lv} totals={totals} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GroupProps({ lv, totals, node, readOnly, update, canEditStructure }: Props & { node: GroupNode }) {
+  const { t, locale } = useI18n();
+  const tt = totals.nodes.get(node.id);
+  const set = (fn: (g: GroupNode) => void) => update((d) => {
+    const walk = (ns: typeof d.nodes): boolean => ns.some((n) => (n.id === node.id && n.type === "group" ? (fn(n), true) : n.type === "group" && walk(n.children)));
+    walk(d.nodes);
+  });
+  return (
+    <div className="props">
+      <div className="props-head">{t("node.group")} {node.oz}</div>
+      <div className="props-body">
+        <Field label={t("f.title")} wide>
+          <Text value={node.title} disabled={readOnly || !canEditStructure} onChange={(v) => set((g) => void (g.title = v))} />
+        </Field>
+        <DiscountFields value={node.discount} decimals={lv.settings.currency.decimals} disabled={readOnly || !canEditStructure} onChange={(d) => set((g) => void (g.discount = d))} />
+        <div className="sums">
+          <div className="sum-row"><span>{t("sum.subtotal")}</span><span>{formatMoney(tt?.amount, lv.settings.currency, locale)}</span></div>
+          {tt && !tt.discount.isZero() && <div className="sum-row"><span>{t("sum.discount")}</span><span>- {formatMoney(tt.discount, lv.settings.currency, locale)}</span></div>}
+          <div className="sum-row strong"><span>{t("sum.net")}</span><span>{formatMoney(tt?.net, lv.settings.currency, locale)}</span></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function findAndSet<T extends { id: string }>(lv: Lv, id: string, fn: (n: T) => void) {
+  const walk = (ns: Lv["nodes"]): boolean =>
+    ns.some((n) => {
+      if (n.id === id) {
+        fn(n as unknown as T);
+        return true;
+      }
+      return n.type === "group" && walk(n.children);
+    });
+  walk(lv.nodes);
+}
+
+function TextProps({ node, readOnly, update, canEditStructure, stripPaste }: Props & { node: TextNode }) {
+  const { t } = useI18n();
+  const ro = readOnly || !canEditStructure;
+  return (
+    <div className="props">
+      <div className="props-head">{t(`text.${node.textKind}`)}{node.number ? ` ${node.number}` : ""}</div>
+      <div className="props-body">
+        <Field label={t("f.title")} wide>
+          <Text value={node.title} disabled={ro} onChange={(v) => update((d) => findAndSet<TextNode>(d, node.id, (n) => void (n.title = v)))} />
+        </Field>
+        <LongTextEditor key={node.id} html={node.longText} readOnly={ro} stripPaste={stripPaste} onChange={(h) => update((d) => findAndSet<TextNode>(d, node.id, (n) => void (n.longText = h)))} />
+      </div>
+    </div>
+  );
+}
+
+const KINDS: PositionKind[] = ["normal", "contingent", "contingentWithTotal", "base", "alternative", "surcharge"];
+
+function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, canEditPrices, stripPaste }: Props & { node: PositionNode }) {
+  const { t, locale } = useI18n();
+  const [tab, setTab] = useState("texts");
+  const s = lv.settings;
+  const ro = readOnly || !canEditStructure;
+  const roPrice = readOnly || !canEditPrices || !!s.displayCurrency;
+  const set = (fn: (p: PositionNode) => void) => update((d) => findAndSet<PositionNode>(d, node.id, fn));
+  const tt = totals.nodes.get(node.id);
+  const bases = positions(lv).filter((x) => x.kind === "base");
+  const sharesOk = !node.priceShares || sumShares(node.priceShares).eq(D(node.unitPrice));
+
+  return (
+    <div className="props">
+      <div className="props-head">{t("node.position")} {node.oz}</div>
+      <Tabs active={tab} onChange={setTab} tabs={[
+        { id: "general", label: t("props.general") },
+        { id: "texts", label: t("props.texts") },
+        { id: "prices", label: t("props.prices") },
+        { id: "qty", label: t("props.quantity"), disabled: true },
+        { id: "note", label: t("props.note") },
+      ]} />
+      <div className="props-body">
+        {tab === "general" && (
+          <>
+            <Field label="OZ">
+              <Text value={node.oz} disabled={ro} onChange={(v) => set((p) => void (p.oz = v))} />
+            </Field>
+            <Field label={t("f.kind")} wide>
+              <select value={node.kind} disabled={ro} onChange={(e) => set((p) => {
+                p.kind = e.target.value as PositionKind;
+                if (p.kind !== "alternative") p.alternativeTo = undefined;
+                if (p.kind === "surcharge") p.surchargePercent ??= "0";
+              })}>
+                {KINDS.map((k) => <option key={k} value={k}>{t(`kind.${k}`)}</option>)}
+              </select>
+            </Field>
+            {node.kind === "alternative" && (
+              <Field label={t("f.alternativeTo")} wide>
+                <select value={node.alternativeTo ?? ""} disabled={ro} onChange={(e) => set((p) => void (p.alternativeTo = e.target.value || undefined))}>
+                  <option value="">{t("f.none")}</option>
+                  {bases.map((b) => <option key={b.id} value={b.id}>{b.oz} {b.shortText}</option>)}
+                </select>
+              </Field>
+            )}
+            {node.kind === "surcharge" && (
+              <Field label={t("f.surchargePercent")}>
+                <Num value={node.surchargePercent} decimals={2} disabled={ro} onChange={(v) => set((p) => void (p.surchargePercent = v ?? "0"))} />
+              </Field>
+            )}
+            <Check label={t("f.surcharged")} checked={node.surcharged} disabled={ro || node.kind === "surcharge"} onChange={(v) => set((p) => void (p.surcharged = v))} />
+            <Check label={t("f.freeQuantity")} checked={node.freeQuantity} disabled={ro} onChange={(v) => set((p) => void (p.freeQuantity = v))} />
+            <Check label={t("f.omitted")} checked={node.omitted} disabled={ro} onChange={(v) => set((p) => void (p.omitted = v))} />
+            <Check label={t("f.keepWithPrevious")} checked={!!node.keepWithPrevious} disabled={ro} onChange={(v) => set((p) => void (p.keepWithPrevious = v))} />
+            <Field label={t("f.costGroup")}>
+              <Text value={node.costGroup} disabled={ro} onChange={(v) => set((p) => void (p.costGroup = v))} />
+            </Field>
+          </>
+        )}
+        {tab === "texts" && (
+          <>
+            <Field label={t("f.shortText")} wide>
+              <Text value={node.shortText} disabled={ro} onChange={(v) => set((p) => void (p.shortText = v))} />
+            </Field>
+            <LongTextEditor
+              key={node.id}
+              html={node.longText}
+              readOnly={ro}
+              stripPaste={stripPaste}
+              onChange={(h) => set((p) => void (p.longText = h))}
+              onFirstLine={(txt) => set((p) => void (p.shortText = txt.slice(0, 70)))}
+            />
+          </>
+        )}
+        {tab === "prices" && (
+          <>
+            <div className="row3">
+              <Field label={t("col.quantity")}>
+                <Num value={node.quantity} decimals={s.quantityDecimals} disabled={ro} onChange={(v) => set((p) => void (p.quantity = v ?? "0"))} />
+              </Field>
+              <Field label={t("col.unit")}>
+                <Text value={node.unit} maxLength={4} disabled={ro} onChange={(v) => set((p) => void (p.unit = v))} />
+              </Field>
+              <Field label={`${t("f.unitPrice")} [${s.currency.symbol}]`}>
+                <Num value={node.unitPrice} decimals={s.unitPriceDecimals} disabled={roPrice || !!node.priceShares || node.kind === "surcharge"} onChange={(v) => set((p) => void (p.unitPrice = v ?? "0"))} />
+              </Field>
+            </div>
+            <Check label={t("f.useShares")} checked={!!node.priceShares} disabled={roPrice} onChange={(v) => set((p) => void (p.priceShares = v ? splitShares(p.unitPrice, s.priceShareNames.map(() => "1"), s.unitPriceDecimals) : null))} />
+            {node.priceShares && (
+              <div className="shares">
+                {s.priceShareNames.map((nm, i) => (
+                  <Field key={i} label={nm}>
+                    <Num value={node.priceShares![i] ?? "0"} decimals={s.unitPriceDecimals} disabled={roPrice} onChange={(v) => set((p) => {
+                      p.priceShares![i] = v ?? "0";
+                      p.unitPrice = sumShares(p.priceShares).toString();
+                    })} />
+                  </Field>
+                ))}
+                <div className={`sum-row ${sharesOk ? "" : "bad"}`}><span>{t("f.sharesSum")}</span><span>{formatNumber(sumShares(node.priceShares), s.unitPriceDecimals, locale)}</span></div>
+              </div>
+            )}
+            <DiscountFields value={node.discount} decimals={s.currency.decimals} disabled={roPrice} onChange={(d) => set((p) => void (p.discount = d))} />
+            <div className="sums">
+              <div className="sum-row"><span>{t("col.total")}</span><span>{node.kind === "contingent" ? t("cell.onlyUnitPrice") : formatMoney(tt?.amount, s.currency, locale)}</span></div>
+              {tt && !tt.discount.isZero() && <div className="sum-row"><span>{t("sum.discount")}</span><span>- {formatMoney(tt.discount, s.currency, locale)}</span></div>}
+              <div className="sum-row strong"><span>{t("sum.net")}</span><span>{formatMoney(tt?.net, s.currency, locale)}</span></div>
+            </div>
+          </>
+        )}
+        {tab === "note" && (
+          <Field label={t("f.note")} wide>
+            <Text value={node.note} disabled={readOnly} multiline onChange={(v) => set((p) => void (p.note = v))} />
+          </Field>
+        )}
+      </div>
+    </div>
+  );
+}
