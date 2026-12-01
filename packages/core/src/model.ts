@@ -5,6 +5,8 @@
  * All prices are NET. Gross values exist only in output (totals, print).
  */
 
+import type { XDoc, XNode } from "./legacy/xml";
+
 export type Id = string;
 export type Dec = string;
 
@@ -78,6 +80,8 @@ export interface LvMeta {
   bindingPeriodEnd?: string;
   executionStart?: string;
   executionEnd?: string;
+  /** Projektbezeichnung (longer project description, AVAPLAN LVPrBez). */
+  projectDescription?: string;
   coverTitle?: string;
   coverSubtitle?: string;
 }
@@ -128,6 +132,8 @@ export interface PositionNode {
   executionRef?: Id;
   /** Keep on same page as previous position in print. */
   keepWithPrevious?: boolean;
+  /** Original AVAPLAN element (without children), kept for lossless saving. */
+  legacy?: XNode;
 }
 
 export type TextKind = "hint" | "execution" | "preamble";
@@ -141,6 +147,7 @@ export interface TextNode {
   /** Running number for execution descriptions (Ausführungsbeschreibung 1, 2, ...). */
   number?: number;
   bookmark: boolean;
+  legacy?: XNode;
 }
 
 export interface GroupNode {
@@ -151,6 +158,7 @@ export interface GroupNode {
   discount?: Discount;
   children: LvNode[];
   bookmark: boolean;
+  legacy?: XNode;
 }
 
 export type LvNode = GroupNode | PositionNode | TextNode;
@@ -171,6 +179,8 @@ export interface Bidder {
   /** Discounts per group/position id; key "lv" for the whole LV. */
   discounts: Record<Id, Discount>;
   skontoPercent?: Dec;
+  /** BieterID in the AVAPLAN file. */
+  legacyId?: string;
 }
 
 export interface Lv {
@@ -188,4 +198,6 @@ export interface Lv {
   variables: Record<string, Dec>;
   createdAt: string;
   modifiedAt: string;
+  /** Original AVAPLAN document (item list emptied) for lossless saving as .aslv. */
+  legacy?: { doc: XDoc };
 }

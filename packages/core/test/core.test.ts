@@ -56,7 +56,10 @@ describe("structure", () => {
     const lv2 = createLv();
     const g = createGroup("A");
     insertNode(lv2, g, null);
-    expect(() => insertNode(lv2, createPosition(), g.id, "inside")).toThrow(StructureError);
+    expect(() => insertNode(lv2, createPosition(), null)).toThrow(StructureError);
+    // AVAPLAN allows positions in a group without sub groups, also above the deepest level.
+    expect(() => insertNode(lv2, createPosition(), g.id, "inside")).not.toThrow();
+    expect(() => insertNode(lv2, createGroup("x"), g.id, "inside")).toThrow(StructureError);
   });
   it("moves positions between groups", () => {
     const lv = sampleLv();

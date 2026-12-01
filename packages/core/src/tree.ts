@@ -70,7 +70,8 @@ export function canInsert(lv: Lv, parent: GroupNode | null, node: LvNode, depth:
     if (siblings.some((s) => s.type === "position")) return "error.groupWithPositions";
   }
   if (node.type === "position") {
-    if (depth < maxDepth) return "error.positionNeedsDeepestLevel";
+    // AVAPLAN allows positions in any group without sub groups (seen in real files), but not at top level when levels exist.
+    if (depth === 0 && maxDepth > 0) return "error.positionNeedsDeepestLevel";
     if (siblings.some((s) => s.type === "group")) return "error.positionsWithGroups";
   }
   if (node.type === "text" && node.textKind === "preamble") {

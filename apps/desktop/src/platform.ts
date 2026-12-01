@@ -21,7 +21,7 @@ export interface FileFilter {
   extensions: string[];
 }
 
-const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+export const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 function pickBrowserFile(accept: string): Promise<File | null> {
   return new Promise((resolve) => {
@@ -68,6 +68,56 @@ export async function saveDoc(path: string | null, suggested: string, content: s
   const name = path ?? suggested;
   download(name, content, "application/json");
   return name;
+}
+
+export interface OpenedBytes {
+  path: string;
+  name: string;
+  bytes: Uint8Array;
+  readOnly: boolean;
+  lockedBy: string | null;
+}
+
+export const dirOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1);
+export const joinPath = (dir: string, name: string) => (dir ? dir + name : name);
+
+/** Pick a document and open it with a lock (Tauri) or read it (browser). */
+export async function pickAndOpenBytes(filters: FileFilter[]): Promise<OpenedBytes | null> {
+  if (isTauri) {
+    const path = await openDialog({ multiple: false, filters });
+    if (!path || Array.isArray(path)) return null;
+    return openBytesAt(path);
+  }
+  const f = await pickBrowserFile(filters.flatMap((x) => x.extensions.map((e) => "." + e)).join(","));
+  if (!f) return null;
+  return { path: f.name, name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), readOnly: false, lockedBy: null };
+}
+
+/** Open a known path with lock (Tauri only), e.g. an LV of an opened project. */
+export async function openBytesAt(path: string): Promise<OpenedBytes> {
+  const r = await invoke<{ bytes: number[]; readOnly: boolean; lockedBy: string | null }>("doc_open_bytes", { path });
+  return { path, name: baseName(path), bytes: new Uint8Array(r.bytes), readOnly: r.readOnly, lockedBy: r.lockedBy };
+}
+
+/** Save bytes to the document path (with backup) or ask for a path. Returns the path or null. */
+export async function saveDocBytes(path: string | null, suggested: string, bytes: Uint8Array, filters: FileFilter[]): Promise<string | null> {
+  if (isTauri) {
+    let target = path;
+    if (!target) {
+      target = await saveDialog({ defaultPath: suggested, filters });
+      if (!target) return null;
+    }
+    await invoke("doc_save_bytes", { path: target, bytes: Array.from(bytes) });
+    return target;
+  }
+  const name = path ?? suggested;
+  download(baseName(name), bytes, "application/octet-stream");
+  return name;
+}
+
+/** Save text to a known path with backup (Tauri only). */
+export async function saveTextAt(path: string, content: string): Promise<void> {
+  if (isTauri) await invoke("doc_save", { path, content });
 }
 
 export async function closeDoc(path: string | null): Promise<void> {

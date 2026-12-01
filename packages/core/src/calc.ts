@@ -112,7 +112,8 @@ export function compute(lv: Lv, source: PriceSource = lvSource(lv)): LvTotals {
     const amount = round(qty.mul(ep), cur);
     const disc = discountAmount(amount, nodeDiscount(p), cur);
     const net = amount.minus(disc);
-    const summed = !p.omitted && p.kind !== "alternative";
+    // Bedarfspositionen (with or without shown GB) and alternatives never count towards the total.
+    const summed = !p.omitted && p.kind !== "alternative" && p.kind !== "contingentWithTotal";
     if (p.surcharged && summed) surchargeBase = surchargeBase.plus(net);
     return { amount, discount: disc, net, summed };
   };

@@ -9,3 +9,7 @@ export * from "./text";
 export * from "./excel";
 export * from "./check";
 export * from "./sample";
+export * from "./legacy/xml";
+export * from "./legacy/rtf";
+export * from "./legacy/aslv";
+export * from "./legacy/asproj";

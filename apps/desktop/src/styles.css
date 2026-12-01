@@ -185,3 +185,11 @@ table.stats td:last-child { text-align: right; font-variant-numeric: tabular-num
 
 .toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 6px; background: #22302a; color: #fff; z-index: 200; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); max-width: 70vw; cursor: pointer; }
 .toast.error { background: var(--err); }
+
+.project-panel { width: 220px; flex: none; border-right: 1px solid var(--line, #ddd); overflow: auto; display: flex; flex-direction: column; background: var(--panel, #fafafa); }
+.project-panel .pp-head, .project-panel .pp-sum { padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.project-panel .pp-sum { margin-top: auto; border-top: 1px solid var(--line, #ddd); }
+.project-panel small { color: var(--muted, #777); font-size: 11px; }
+.project-panel button { text-align: left; border: 0; background: none; padding: 7px 12px; display: flex; flex-direction: column; cursor: pointer; }
+.project-panel button:hover { background: rgba(0,0,0,.05); }
+.project-panel button.on { background: var(--accent-soft, #e3eefc); }

@@ -1,4 +1,5 @@
 import type { Lv } from "./model";
+import { isAslv, readAslv, writeAslv } from "./legacy/aslv";
 
 /**
  * Interim file codec (JSON). The final native formats .aslv and .asproj follow
@@ -34,7 +35,16 @@ export const jsonCodec: LvCodec = {
   },
 };
 
-const codecs: LvCodec[] = [jsonCodec];
+/** AVAPLAN 2017 format. Default for saving. */
+export const aslvCodec: LvCodec = {
+  id: "avaplan-aslv",
+  extensions: ["aslv"],
+  canRead: isAslv,
+  read: readAslv,
+  write: writeAslv,
+};
+
+const codecs: LvCodec[] = [aslvCodec, jsonCodec];
 
 export function registerCodec(c: LvCodec): void {
   codecs.unshift(c);

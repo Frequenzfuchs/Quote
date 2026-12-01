@@ -7,3 +7,4 @@ target/
 .vite/
 coverage/
 dist-preview/
+packages/core/test/fixtures/

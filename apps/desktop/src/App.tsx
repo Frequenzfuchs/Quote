@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   bulkEdit, cloneWithNewIds, codecForExtension, convertLv, createGroup, createLv, createPosition, createText, CURRENCY_PRESETS,
-  D, exportLvToExcel, findNode, formatMoney, formatNumber, importLvFromExcel, insertNode, jsonCodec, locate, moveNodes,
+  D, exportLvToExcel, findNode, formatMoney, formatNumber, importLvFromExcel, insertNode, locate, moveNodes,
+  aslvCodec, aslvCompatIssues, isAsproj, readAsproj, updateProjectLv, writeAsproj, type Project,
   partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, sampleLv, splitShares, StructureError, suggestOz, walk,
   type Id, type Lv, type LvNode, type TextKind,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
 import { can, loadPrefs, savePrefs, type Prefs } from "./prefs";
-import { appInfo, closeDoc, confirmDialog, isTauri, pickAndOpenDoc, pickAndReadBytes, saveDoc, writeBytesAs } from "./platform";
+import { unzipSync } from "fflate";
+import {
+  appInfo, baseName, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes,
+  saveDocBytes, saveTextAt, writeBytesAs,
+} from "./platform";
 import { useDocument, type Selection } from "./store";
 import { LvTable } from "./components/LvTable";
 import { Icon } from "./components/Icon";
@@ -18,9 +23,12 @@ type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortc
 type DialogKind = null | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about";
 
 const DOC_FILTERS = [
-  { name: "AVA Desk LV", extensions: ["avalv"] },
-  { name: "AVAPLAN", extensions: ["aslv", "asproj"] },
+  { name: "AVAPLAN", extensions: isTauri ? ["aslv", "asproj", "avalv"] : ["aslv", "asproj", "avalv", "zip"] },
 ];
+const SAVE_FILTERS = [{ name: "AVAPLAN LV", extensions: ["aslv"] }];
+
+/** Opened AVAPLAN project; files holds LV bytes when opened from a zip in the browser. */
+interface ProjectState { project: Project; path: string | null; files?: Map<string, Uint8Array> }
 const XLS_FILTERS = [{ name: "Excel / CSV", extensions: ["xlsx", "xls", "csv"] }];
 const CLIP_TAG = "ava-desk-nodes";
 let clipFallback = "";
@@ -60,6 +68,7 @@ export default function App() {
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
   const [version, setVersion] = useState("0.1.0");
+  const [proj, setProj] = useState<ProjectState | null>(null);
 
   const P = prefs.profile;
   const canStruct = can(P, "editStructure") && !doc.readOnly;
@@ -112,21 +121,64 @@ export default function App() {
   const fileNew = () => startDoc(createLv());
   const fileSample = () => startDoc(sampleLv());
 
+  const loadLvBytes = async (bytes: Uint8Array, meta: { path: string | null; name: string; readOnly: boolean; lockedBy: string | null }) => {
+    const next = readLv(bytes);
+    await closeDoc(doc.path);
+    docApi.load(next, meta);
+    setSel({ primary: "lv", ids: [] });
+    setCollapsed(new Set());
+    if (meta.readOnly) info(t("app.lockedBy", { who: meta.lockedBy ?? "?" }));
+  };
+
+  const openProjectLv = async (fileName: string) => {
+    if (!proj || !(await confirmDiscard())) return;
+    try {
+      if (proj.files) {
+        const b = proj.files.get(fileName.toLowerCase());
+        if (!b) return fail(new Error("project.missingLv"));
+        return await loadLvBytes(b, { path: null, name: fileName, readOnly: false, lockedBy: null });
+      }
+      if (!proj.path) return;
+      const r = await openBytesAt(joinPath(dirOf(proj.path), fileName));
+      await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const openProject = async (project: Project, path: string | null, files?: Map<string, Uint8Array>) => {
+    if (proj?.path && proj.path !== path) await closeDoc(proj.path);
+    setProj({ project, path, files });
+    const first = project.lvs[0]?.fileName;
+    if (!first) return;
+    if (files) {
+      const b = files.get(first.toLowerCase());
+      if (b) await loadLvBytes(b, { path: null, name: first, readOnly: false, lockedBy: null });
+    } else if (path) {
+      const r = await openBytesAt(joinPath(dirOf(path), first));
+      await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy });
+    }
+  };
+
   const fileOpen = async () => {
     if (!(await confirmDiscard())) return;
     try {
-      const r = await pickAndOpenDoc(DOC_FILTERS);
+      const r = await pickAndOpenBytes(DOC_FILTERS);
       if (!r) return;
       const ext = r.name.split(".").pop()?.toLowerCase() ?? "";
-      if ((ext === "aslv" || ext === "asproj") && !codecForExtension(ext)) {
-        await closeDoc(r.path);
-        return fail(new Error("dlg.legacyAslv"));
+      if (ext === "zip") {
+        const files = new Map<string, Uint8Array>();
+        for (const [k, v] of Object.entries(unzipSync(r.bytes))) files.set(baseName(k).toLowerCase(), v);
+        const pf = [...files.keys()].find((k) => k.endsWith(".asproj"));
+        if (pf) return await openProject(readAsproj(files.get(pf)!), null, files);
+        const lf = [...files.keys()].find((k) => k.endsWith(".aslv") || k.endsWith(".avalv"));
+        if (!lf) return fail(new Error("project.emptyZip"));
+        setProj(null);
+        return await loadLvBytes(files.get(lf)!, { path: null, name: lf, readOnly: false, lockedBy: null });
       }
-      const next = readLv(r.content);
-      await closeDoc(doc.path);
-      docApi.load(next, { path: isTauri ? r.path : null, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy });
-      setSel({ primary: "lv", ids: [] });
-      if (r.readOnly) info(t("app.lockedBy", { who: r.lockedBy ?? "?" }));
+      if (ext === "asproj" || isAsproj(r.bytes)) return await openProject(readAsproj(r.bytes), isTauri ? r.path : null);
+      if (proj && !proj.project.lvs.some((x) => x.fileName.toLowerCase() === r.name.toLowerCase())) setProj(null);
+      await loadLvBytes(r.bytes, { path: isTauri ? r.path : null, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy });
     } catch (e) {
       fail(e);
     }
@@ -136,11 +188,21 @@ export default function App() {
     if (!lv) return;
     if (doc.readOnly && !as) return fail(new Error("error.readOnly"));
     try {
-      const suggested = `${(lv.meta.lvName || "LV").replace(/[\\/:*?"<>|]/g, "_")}.avalv`;
-      const path = await saveDoc(as ? null : doc.path, suggested, jsonCodec.write(lv) as string, [DOC_FILTERS[0]]);
+      const issues = aslvCompatIssues(lv);
+      if (issues.length && !(await confirmDialog(t("dlg.aslvIssues", { list: issues.map((x) => t(x)).join("\n") })))) return;
+      const legacyPath = doc.path && /\.aslv$/i.test(doc.path) ? doc.path : null;
+      const base = (lv.meta.lvName || "LV").replace(/[\\/:*?"<>|]/g, "_");
+      const suggested = proj?.path ? joinPath(dirOf(proj.path), `${base}.aslv`) : `${base}.aslv`;
+      const path = await saveDocBytes(as ? null : legacyPath, suggested, aslvCodec.write(lv) as Uint8Array, SAVE_FILTERS);
       if (!path) return;
-      if (as && doc.path && doc.path !== path) await closeDoc(doc.path);
-      docApi.markSaved(isTauri ? path : (null as unknown as string), path.split(/[\\/]/).pop() ?? path);
+      if (doc.path && doc.path !== path) await closeDoc(doc.path);
+      const name = baseName(path);
+      docApi.markSaved(isTauri ? path : (null as unknown as string), name);
+      if (proj && (!proj.path || dirOf(proj.path) === dirOf(path))) {
+        const project = updateProjectLv(proj.project, name, lv);
+        setProj({ ...proj, project });
+        if (proj.path) await saveTextAt(proj.path, writeAsproj(project));
+      }
       info(t("app.saved"));
     } catch (e) {
       fail(e);
@@ -151,6 +213,14 @@ export default function App() {
     if (!(await confirmDiscard())) return;
     await closeDoc(doc.path);
     docApi.close();
+  };
+
+  const closeProject = async () => {
+    if (!(await confirmDiscard())) return;
+    await closeDoc(doc.path);
+    if (proj?.path) await closeDoc(proj.path);
+    docApi.close();
+    setProj(null);
   };
 
   const importExcel = async () => {
@@ -414,6 +484,7 @@ export default function App() {
         { label: t("file.print"), disabled: true },
         "sep",
         { label: t("file.close"), action: fileClose, disabled: !has },
+        { label: t("project.close"), action: closeProject, disabled: !proj },
       ],
     },
     {
@@ -523,6 +594,26 @@ export default function App() {
               <button title={t("extras.check")} onClick={() => setDialog("check")}><Icon name="check" /></button>
             </aside>
 
+            {proj && (
+              <nav className="project-panel">
+                <div className="pp-head" title={proj.project.description}>
+                  <small>{t("project.title")}</small>
+                  <b>{proj.project.name || "–"}</b>
+                  {proj.project.client && <small>{proj.project.client}</small>}
+                </div>
+                {proj.project.lvs.map((r) => (
+                  <button key={r.fileName} className={r.fileName.toLowerCase() === doc.name.toLowerCase() ? "on" : ""}
+                    onClick={() => openProjectLv(r.fileName)} title={r.fileName}>
+                    <span>{r.title || r.fileName}</span>
+                    <small>{formatNumber(D(r.net || 0), 2, locale)} {proj.project.currencySymbol}</small>
+                  </button>
+                ))}
+                <div className="pp-sum">
+                  <small>{t("project.netTotal")}</small>
+                  <b>{formatNumber(proj.project.lvs.reduce((a, r) => a.plus(D(r.net || 0)), D(0)), 2, locale)} {proj.project.currencySymbol}</b>
+                </div>
+              </nav>
+            )}
             <main className="center">
               {totals && (
                 <LvTable
