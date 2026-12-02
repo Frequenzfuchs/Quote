@@ -76,7 +76,7 @@ export default function App() {
 
   useEffect(() => { appInfo().then((i) => setVersion(i.version)).catch(() => undefined); }, []);
   useEffect(() => {
-    document.title = `${doc.name || (lv ? t("app.untitled") : "")}${doc.dirty ? " •" : ""} – ${t("app.title")}`;
+    document.title = `${doc.name || (lv ? t("app.untitled") : "")}${doc.dirty ? " •" : ""} - ${t("app.title")}`;
     document.documentElement.lang = prefs.lang;
   }, [doc.name, doc.dirty, lv, t, prefs.lang]);
   useEffect(() => {
@@ -605,7 +605,7 @@ export default function App() {
               <nav className="project-panel">
                 <div className="pp-head" title={proj.project.description}>
                   <small>{t("project.title")}</small>
-                  <b>{proj.project.name || "–"}</b>
+                  <b>{proj.project.name || "-"}</b>
                   {proj.project.client && <small>{proj.project.client}</small>}
                 </div>
                 {proj.project.lvs.map((r) => (

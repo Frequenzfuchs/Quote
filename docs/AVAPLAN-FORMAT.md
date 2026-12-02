@@ -22,13 +22,13 @@ Stand: abgeleitet aus Dateien von AVAPLAN 6.6.4.2443 (Projekt „BEC 4.0 4.1“)
 - `ParameterList`: ProjName, ProjBez, ProjAGAdr, ProjLVErsteller, ProjMwSt, ProjWaehrung.
 - `ProjLVList/ProjLVItem(FileName)`: Verweis auf eine .aslv im selben Ordner. Jedes Item enthält ein `ProjLV` mit zwischengespeicherter BieterList, Ordering, Summary und Contract.
 
-## Umsetzung in AVA Desk
+## Umsetzung in wonga
 
 - Code: `packages/core/src/legacy/` (xml.ts, rtf.ts, aslv.ts, asproj.ts).
 - Der Parser bewahrt den ganzen XML-Baum (`legacy`-Felder im Modell). Unbekannte Daten bleiben erhalten.
 - Lesen und unverändertes Schreiben ergibt eine byte-identische Datei. Zahlen behalten ihre Originalschreibweise, ChangeDate wird nur bei echter Änderung gesetzt.
 - Nicht in AVAPLAN 2017 speicherbar (Warnung vor dem Speichern): neue Hinweistexte, Grund- und Alternativpositionen, Zuschlagspositionen, Preisanteile, Nachlässe und Skonto, entfallene Positionen.
-- Beim Speichern eines LV im Projektordner aktualisiert AVA Desk die Summen im .asproj.
+- Beim Speichern eines LV im Projektordner aktualisiert wonga die Summen im .asproj.
 
 ## Kompatibilitätsregel
 
