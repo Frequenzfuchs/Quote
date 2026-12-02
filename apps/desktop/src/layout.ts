@@ -9,7 +9,10 @@ export type Col = "oz" | "shortText" | "quantity" | "unit" | "unitPrice" | "tota
 export interface ColPref { id: Col; visible: boolean; width: number }
 
 export interface Layout {
+  /** Horizontal toolbar below the menu bar. */
   toolbar: boolean;
+  /** Structure tool column between project panel and table (new section, subsection, item). */
+  structureTools: boolean;
   project: boolean;
   projectWidth: number;
   props: boolean;
@@ -26,7 +29,7 @@ export interface Layout {
   version: number;
 }
 
-export const LAYOUT_VERSION = 2;
+export const LAYOUT_VERSION = 3;
 
 export const DEFAULT_COLUMNS: ColPref[] = [
   { id: "oz", visible: true, width: 84 },
@@ -50,6 +53,7 @@ export const DEFAULT_SECTIONS: Record<string, string[]> = {
 export function defaultLayout(): Layout {
   return {
     toolbar: true,
+    structureTools: true,
     project: true,
     projectWidth: 230,
     props: true,
@@ -73,6 +77,7 @@ export function presetViews(): Record<string, Layout> {
   const compact = defaultLayout();
   compact.density = "compact";
   compact.project = false;
+  compact.structureTools = false;
   compact.props = false;
   compact.columns = compact.columns.map((c) => ({ ...c, visible: ["oz", "shortText", "quantity", "unit", "unitPrice", "total"].includes(c.id) }));
   return { calc, compact };
@@ -91,6 +96,10 @@ export function normalizeLayout(raw: Partial<Layout> | undefined, legacy?: { sho
     // v2: KG column removed, purchase and sales prices shown side by side in the default order. Widths are kept.
     const old = new Map((raw.columns ?? []).map((c) => [c.id as string, c]));
     l.columns = DEFAULT_COLUMNS.map((c) => ({ ...c, width: old.get(c.id)?.width ?? c.width, visible: c.id === "note" ? !!old.get("note")?.visible : true }));
+  }
+  if (raw && (raw.version ?? 1) < 3) {
+    // v3: the vertical toolbar became a top toolbar plus the structure tool column; both follow the old toolbar setting.
+    l.structureTools = raw.toolbar ?? true;
   }
   l.version = LAYOUT_VERSION;
   l.activeTab = { ...d.activeTab, ...(l.activeTab ?? {}) };

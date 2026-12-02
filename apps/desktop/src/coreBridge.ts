@@ -133,19 +133,8 @@ export function syncProjectMasterToLv(project: Project, lv: Lv): void {
   if (cur && lv.settings.currency.code !== cur.code) lv.settings.currency = { ...cur };
 }
 
-/** Removes an LV from the project list. The file stays on disk. */
-export function removeLvFromProject(project: Project, fileName: string): Project {
-  if (typeof C.removeLvFromProject === "function") return (C.removeLvFromProject as typeof removeLvFromProject)(project, fileName);
-  // TODO core: fallback (writeAsproj must drop the ProjLVItem as well, see open points)
-  return { ...project, lvs: project.lvs.filter((r) => r.fileName.toLowerCase() !== fileName.toLowerCase()) };
-}
-
-/** Renames the LV title in the project list; the file name stays. */
-export function renameProjectLv(project: Project, fileName: string, title: string): Project {
-  if (typeof C.renameProjectLv === "function") return (C.renameProjectLv as typeof renameProjectLv)(project, fileName, title);
-  // TODO core: fallback
-  return { ...project, lvs: project.lvs.map((r) => (r.fileName === fileName ? { ...r, title } : r)) };
-}
+/** Project LV list operations live in the core (asproj.ts). */
+export { importLvIntoProject, moveLvInProject, removeLvFromProject, renameProjectLv, reorderProjectLvs, uniqueLvFileName } from "@ava/core";
 
 /* ---------------------------------------------------------------- sidecar */
 

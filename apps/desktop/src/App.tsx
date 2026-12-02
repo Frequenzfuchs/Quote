@@ -4,7 +4,7 @@ import {
   D, exportLvToExcel, findNode, formatMoney, formatNumber, importLvFromExcel, insertNode, locate, moveNodes,
   aslvCodec, isAsproj, normalizeForAslv, readAsproj, updateProjectLv, writeAsproj, type Project,
   partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, splitShares, StructureError, suggestOz, walk,
-  type Id, type Lv, type LvNode, type TextKind,
+  type Id, type Lv, type LvNode, type TextKind, type GroupNode, canInsert,
   walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
   emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
   type ForeignCurrency, type ProjectExtras,
@@ -19,7 +19,7 @@ import {
 } from "./platform";
 import {
   addLvToProject, baseOfProjectPath, budgetFileName, createLvForProject, createProjectFromMaster, legacySidecarPaths, lvFileName, projectFileBase,
-  projectFileName, projectMaster, removeLvFromProject, renameProjectLv, sidecarPath as sidecarName, syncProjectMasterToLv, updateProjectMaster, type ProjectMaster,
+  projectFileName, projectMaster, importLvIntoProject, moveLvInProject, uniqueLvFileName, removeLvFromProject, renameProjectLv, sidecarPath as sidecarName, syncProjectMasterToLv, updateProjectMaster, type ProjectMaster,
 } from "./coreBridge";
 import { LanguageDialog, NameDialog, ProjectMasterDialog, ProjectWizard, targetDir, type WizardResult } from "./components/ProjectWizard";
 import { BudgetDialog, initialBudgetForm, type BudgetForm } from "./components/BudgetDialog";
@@ -37,7 +37,7 @@ import { BulkDialog, CheckDialog, ConvertDialog, ExcelExportDialog, Modal, Parti
 
 type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortcut?: string; checked?: boolean; title?: string } | "sep";
 type Module = "lv" | "bids" | "comparison";
-type DialogKind = null | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about" | "budget" | "offer" | "wizard" | "addLv" | "projectMaster";
+type DialogKind = null | "importLv" | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about" | "budget" | "offer" | "wizard" | "addLv" | "projectMaster";
 
 const DOC_FILTERS = [
   { name: "AVAPLAN", extensions: isTauri ? ["aslv", "asproj"] : ["aslv", "asproj", "zip"] },
@@ -53,6 +53,8 @@ interface ProjectState {
   sidecarDirty?: boolean;
   /** File name of the .asproj (also for zip and browser projects). */
   fileName?: string;
+  /** Browser only: LV order changed, the .asproj is downloaded with the next save. */
+  projDirty?: boolean;
 }
 
 /** Sidecar bytes from an in-memory file map: "_quote" first, then the old names. */
@@ -340,9 +342,12 @@ export default function App() {
       const ext = r.name.split(".").pop()?.toLowerCase() ?? "";
       if (ext === "zip") {
         const files = new Map<string, Uint8Array>();
-        for (const [k, v] of Object.entries(unzipSync(r.bytes))) files.set(baseName(k).toLowerCase(), v);
+        const entries = Object.entries(unzipSync(r.bytes));
+        for (const [k, v] of entries) files.set(baseName(k).toLowerCase(), v);
         const pf = [...files.keys()].find((k) => k.endsWith(".asproj"));
-        if (pf) { await openProject(readAsproj(files.get(pf)!), null, files, pf); return addRecent(recentPath, r.name, "project"); }
+        // Keep the original case of the project file name, it is the base for new LV file names.
+        const pfName = pf ? baseName(entries.find(([k]) => baseName(k).toLowerCase() === pf)![0]) : "";
+        if (pf) { await openProject(readAsproj(files.get(pf)!), null, files, pfName); return addRecent(recentPath, r.name, "project"); }
         const lf = [...files.keys()].find((k) => k.endsWith(".aslv"));
         if (!lf) return fail(new Error("project.emptyZip"));
         setProj(null);
@@ -362,7 +367,9 @@ export default function App() {
     try {
       const legacyPath = doc.path && /\.aslv$/i.test(doc.path) ? doc.path : null;
       const base = (lv.meta.lvName || "LV").replace(/[\\/:*?"<>|]/g, "_");
-      const suggested = proj?.path ? joinPath(dirOf(proj.path), `${base}.aslv`) : `${base}.aslv`;
+      const inProject = proj?.project.lvs.find((r) => r.fileName.toLowerCase() === doc.name.toLowerCase())?.fileName;
+      const file = inProject ?? `${base}.aslv`;
+      const suggested = proj?.path ? joinPath(dirOf(proj.path), file) : file;
       const path = await saveDocBytes(as ? null : legacyPath, suggested, aslvCodec.write(lv) as Uint8Array, SAVE_FILTERS);
       if (!path) return;
       if (doc.path && doc.path !== path) await closeDoc(doc.path);
@@ -372,11 +379,12 @@ export default function App() {
       addRecent(isTauri ? path : name, name, "lv");
       if (proj && (!proj.path || dirOf(proj.path) === dirOf(path))) {
         const project = updateProjectLv(proj.project, name, lv);
+        if (!isTauri && proj.projDirty) downloadFile(proj.fileName || `${safeName(project.name || "Projekt")}.asproj`, writeAsproj(project), "application/xml");
         if (!isTauri && proj.sidecarDirty) {
           const pName = proj.path ? baseName(proj.path) : `${safeName(project.name || "Projekt")}.asproj`;
           downloadFile(sidecarName(pName), writeSidecar(extractProjectSidecar(project)), "application/json");
         }
-        setProj({ ...proj, project, sidecarDirty: false });
+        setProj({ ...proj, project, sidecarDirty: false, projDirty: false });
         if (proj.path) await saveTextAt(proj.path, writeAsproj(project));
       }
       log.info("file", "LV gespeichert", { file: name, positions: positionCount(lv), net: totals?.net?.toString() });
@@ -532,6 +540,97 @@ export default function App() {
     }
   };
 
+  /* ---------- existing LV into the project, LV order ---------- */
+
+  const [importSrc, setImportSrc] = useState<{ lv: Lv; srcName: string } | null>(null);
+
+  /** Step 1: pick an .aslv (desktop: with its companion file). The original is only read. */
+  const pickLvToImport = async () => {
+    if (!proj) return;
+    try {
+      const r = await pickAndOpenBytes([{ name: "AVAPLAN LV", extensions: ["aslv"] }]);
+      if (!r) return;
+      const sc = isTauri ? await sidecarAt(r.path) : null;
+      if (isTauri) await closeDoc(r.path);
+      const l = applySidecar(readLv(r.bytes), readSidecar(sc));
+      setImportSrc({ lv: l, srcName: r.name });
+      setDialog("importLv");
+    } catch (e) {
+      fail(e, "project", { op: "pickImportLv" });
+    }
+  };
+
+  /** File name for an imported or new LV that is free in the project (and on disk). */
+  const freeLvFileName = async (lvName: string) => {
+    if (!proj) return "";
+    let name = uniqueLvFileName(proj.project, lvFileName(projectBase(), lvName));
+    if (isTauri && proj.path) {
+      const taken: string[] = [];
+      while (await fileExists(joinPath(dirOf(proj.path), name))) {
+        taken.push(name);
+        name = uniqueLvFileName(proj.project, lvFileName(projectBase(), lvName), taken);
+      }
+    }
+    return name;
+  };
+
+  /** Step 2: copy under the standard name, master data from the project, add to the .asproj, open. */
+  const importLvToProject = async (lvName: string) => {
+    setDialog(null);
+    const src = importSrc;
+    setImportSrc(null);
+    if (!proj || !src || !(await confirmDiscard())) return;
+    try {
+      const fileName = await freeLvFileName(lvName);
+      const { project, lv: next } = importLvIntoProject(proj.project, src.lv, lvName, fileName);
+      await closeDoc(doc.path);
+      const bytes = aslvCodec.write(next) as Uint8Array;
+      if (isTauri && proj.path) {
+        const path = joinPath(dirOf(proj.path), fileName);
+        await saveDocBytes(path, fileName, bytes, SAVE_FILTERS);
+        await saveLvSidecar(path, fileName, next);
+        await writeProject(project);
+        setProj({ ...proj, project });
+        docApi.load(next, { path, name: fileName });
+        addRecent(path, fileName, "lv");
+      } else {
+        proj.files?.set(fileName.toLowerCase(), bytes);
+        downloadFile(fileName, bytes);
+        await saveLvSidecar(fileName, fileName, next);
+        await writeProject(project, proj.files);
+        setProj({ ...proj, project, projDirty: false });
+        docApi.load(next, { path: null, name: fileName });
+      }
+      setSel({ primary: "lv", ids: [] });
+      setCollapsed(new Set());
+      log.info("project", "Bestehendes LV ins Projekt kopiert", { source: src.srcName, file: fileName, project: proj.fileName, positions: positionCount(next) });
+      info(t("project.lvImported", { file: fileName }));
+    } catch (e) {
+      fail(e, "project", { op: "importLv", source: src.srcName });
+    }
+  };
+
+  /** Moves an LV in the project list; desktop saves the .asproj at once, the browser marks it unsaved. */
+  const moveProjectLv = async (from: number, to: number) => {
+    if (!proj || from === to) return;
+    try {
+      const project = moveLvInProject(proj.project, from, to);
+      if (project === proj.project) return;
+      if (isTauri && proj.path) {
+        await saveTextAt(proj.path, writeAsproj(project));
+        setProj({ ...proj, project });
+      } else {
+        proj.files?.set((proj.fileName ?? "").toLowerCase(), new TextEncoder().encode(writeAsproj(project)));
+        setProj({ ...proj, project, projDirty: true });
+      }
+      log.info("project", "LV-Reihenfolge geändert", { file: proj.project.lvs[from]?.fileName, from, to });
+    } catch (e) {
+      fail(e, "project", { op: "moveLv", from, to });
+    }
+  };
+  const [dragLv, setDragLv] = useState<number | null>(null);
+  const [addMenu, setAddMenu] = useState(false);
+
   /** Reads an LV of the project, changes it and writes it back (not the open one). Returns the changed LV. */
   const changeProjectLvFile = async (fileName: string, fn: (l: Lv) => void): Promise<Lv | null> => {
     if (!proj) return null;
@@ -566,7 +665,7 @@ export default function App() {
       await changeProjectLvFile(fileName, (l) => { l.meta.lvName = title; });
       const project = renameProjectLv(proj.project, fileName, title);
       await writeProject(project, proj.files);
-      setProj({ ...proj, project });
+      setProj({ ...proj, project, projDirty: false });
       log.info("project", "LV umbenannt", { file: fileName, title });
     } catch (e) {
       fail(e, "project", { op: "renameLv", lv: fileName });
@@ -578,7 +677,7 @@ export default function App() {
     try {
       const project = removeLvFromProject(proj.project, fileName);
       await writeProject(project, proj.files);
-      setProj({ ...proj, project });
+      setProj({ ...proj, project, projDirty: false });
       log.info("project", "LV aus Projekt entfernt", { file: fileName });
       info(t("project.lvRemoved", { file: fileName }));
     } catch (e) {
@@ -604,7 +703,7 @@ export default function App() {
         }
       }
       await writeProject(project, proj.files);
-      setProj({ ...proj, project });
+      setProj({ ...proj, project, projDirty: false });
       log.info("project", "Projekt-Stammdaten geändert", { file: proj.fileName, syncLvs, failed: failed.length });
       info(failed.length ? t("pm.partly", { list: failed.join(", ") }) : t("pm.done"));
     } catch (e) {
@@ -821,29 +920,45 @@ export default function App() {
 
   const selectedNode = lv && sel.primary !== "lv" ? findNode(lv, sel.primary) : null;
 
-  const insert = (make: () => LvNode, where: "auto" | "inside" | "sibling" = "auto") => {
+  type Where = "auto" | "inside" | "sibling";
+  /** Where insert() puts a node for the current selection: parent, depth and insertNode anchor. */
+  const insertPlan = (d: Lv, node: LvNode, where: Where): { parent: GroupNode | null; depth: number; anchorId: Id | null; mode: "after" | "inside" } => {
+    const anchor = sel.primary === "lv" ? null : findNode(d, sel.primary);
+    const loc = anchor ? locate(d, anchor.id) : null;
+    if (!anchor || !loc) return { parent: null, depth: 0, anchorId: null, mode: "after" };
+    if (anchor.type === "group" && (where === "inside" || (where === "auto" && node.type !== "group"))) {
+      if (node.type === "position") {
+        // Descend to the deepest level: last group chain.
+        let g = anchor;
+        let dpt = loc.depth + 1;
+        while (dpt < d.settings.ozMask.levels.length) {
+          const last = [...g.children].reverse().find((c) => c.type === "group");
+          if (!last || last.type !== "group") break;
+          g = last;
+          dpt++;
+        }
+        return { parent: g, depth: dpt, anchorId: g.id, mode: "inside" };
+      }
+      return { parent: anchor, depth: loc.depth + 1, anchorId: anchor.id, mode: "inside" };
+    }
+    return { parent: (loc.parent as GroupNode | null) ?? null, depth: loc.depth, anchorId: anchor.id, mode: "after" };
+  };
+  /** Reason why a node cannot be inserted at the selection, or "" (for grey buttons). */
+  const insertBlock = (node: LvNode, where: Where): string => {
+    if (!lv) return why.doc;
+    if (where === "inside" && (selectedNode?.type !== "group")) return t("why.subNeedsGroup");
+    if (node.type === "text" && node.textKind === "preamble") return "";
+    const p = insertPlan(lv, node, where);
+    const err = canInsert(lv, p.parent, node, p.depth);
+    return err ? t(err) : "";
+  };
+
+  const insert = (make: () => LvNode, where: Where = "auto") => {
     if (!lv) return;
     const node = make();
     mutate((d) => {
-      const anchor = sel.primary === "lv" ? null : findNode(d, sel.primary);
-      if (!anchor) {
-        insertNode(d, node, null);
-      } else if (anchor.type === "group" && (where === "inside" || (where === "auto" && node.type !== "group"))) {
-        if (node.type === "position") {
-          // Descend to the deepest level: last group chain.
-          let g = anchor;
-          let dpt = locate(d, g.id)!.depth + 1;
-          while (dpt < d.settings.ozMask.levels.length) {
-            const last = [...g.children].reverse().find((c) => c.type === "group");
-            if (!last || last.type !== "group") break;
-            g = last;
-            dpt++;
-          }
-          insertNode(d, node, g.id, "inside");
-        } else insertNode(d, node, anchor.id, "inside");
-      } else {
-        insertNode(d, node, anchor.id, "after");
-      }
+      const p = insertPlan(d, node, where);
+      insertNode(d, node, p.anchorId, p.mode);
       const loc = locate(d, node.id)!;
       if (node.type === "group" || node.type === "position") {
         const target = findNode(d, node.id) as { oz: string };
@@ -1032,6 +1147,8 @@ export default function App() {
   /* ---------- menus ---------- */
 
   const has = !!lv;
+  /** Sample nodes to test insert rules for the structure tool column. */
+  const probe = useMemo(() => ({ group: createGroup(""), position: createPosition({ unit: "St" }), hint: createText("hint", ""), exec: createText("execution", "") }), []);
   /** Reasons shown in tooltips when an action is grey. */
   const why = {
     doc: t("why.needDoc"), sel: t("why.needSel"), edit: t("why.noEdit"), fmt: t("why.format"), later: t("why.later"),
@@ -1049,6 +1166,7 @@ export default function App() {
       items: [
         mi("file.newProject", () => setDialog("wizard"), off([!can(P, "editStructure"), why.edit])),
         mi("file.addLv", () => setDialog("addLv"), off([!proj, why.proj], [!can(P, "editStructure"), why.edit])),
+        mi("file.importLv", pickLvToImport, off([!proj, why.proj], [!can(P, "editStructure"), why.edit])),
         mi("file.new", fileNew, { shortcut: "Ctrl+N", ...off([!can(P, "editStructure"), why.edit]) }),
         mi("file.open", fileOpen, { shortcut: "Ctrl+O" }),
         mi("file.save", () => fileSave(false), { shortcut: "Ctrl+S", ...off([!has, why.doc]) }),
@@ -1087,6 +1205,7 @@ export default function App() {
       label: t("menu.view"), title: t("tip.menu.view"),
       items: [
         mi("view.toolbar", () => setLayout({ toolbar: !L.toolbar }), { checked: L.toolbar }),
+        mi("view.structureTools", () => setLayout({ structureTools: !L.structureTools }), { checked: L.structureTools }),
         mi("view.projectPanel", () => setLayout({ project: !L.project }), { checked: L.project && !!proj, ...off([!proj, why.proj]) }),
         mi("view.properties", () => setLayout({ props: !L.props }), { checked: L.props }),
         mi("view.dockRight", () => setLayout({ propsDock: "right" }), { checked: L.propsDock === "right", ...off([!L.props, why.props]) }),
@@ -1165,6 +1284,26 @@ export default function App() {
           </select>
         </header>
 
+        {L.toolbar && (
+          <div className="topbar" role="toolbar">
+            <button {...tb("file.newProject", [!can(P, "editStructure"), why.edit])} onClick={() => setDialog("wizard")}><Icon name="project" /></button>
+            <button {...tb("file.new", [!can(P, "editStructure"), why.edit])} onClick={fileNew}><Icon name="file" /></button>
+            <button {...tb("file.open")} onClick={fileOpen}><Icon name="open" /></button>
+            <button {...tb("file.save", [!has, why.doc], [doc.readOnly, why.edit])} onClick={() => fileSave(false)}><Icon name="save" /></button>
+            <span className="tb-sep" />
+            <button {...tb("edit.undo", [!docApi.canUndo, why.undo])} onClick={docApi.undo}><Icon name="undo" /></button>
+            <button {...tb("edit.redo", [!docApi.canRedo, why.redo])} onClick={docApi.redo}><Icon name="redo" /></button>
+            <button {...tb("edit.delete", [!has, why.doc], [!sel.ids.length, why.sel], noStruct())} onClick={() => deleteSelected()}><Icon name="trash" /></button>
+            <span className="tb-sep" />
+            <button {...tb("edit.renumber", [!has, why.doc], noStruct())} onClick={() => doRenumber(false)}><Icon name="renumber" /></button>
+            <button {...tb("edit.bulk", [!has, why.doc], [!canStruct || !can(P, "bulk"), why.edit])} onClick={() => setDialog("bulk")}><Icon name="bulk" /></button>
+            <button {...tb("extras.check", [!has, why.doc])} onClick={() => setDialog("check")}><Icon name="check" /></button>
+            <span className="tb-sep" />
+            <button {...tb("file.exportBudget", [!has, why.doc])} onClick={() => setDialog("budget")}><Icon name="budget" /></button>
+            <button {...tb("extras.settings")} onClick={() => setDialog("settings")}><Icon name="gear" /></button>
+          </div>
+        )}
+
         <nav className="maintabs">
           {mainTabs.map((m) => (
             <button key={m.id} className={m.id === module ? "on" : ""} title={t(`tip.tab.${m.id}`) + (m.id !== "lv" && !lv ? ` ${why.doc}` : "")} disabled={m.id !== "lv" && !lv} onClick={() => setModule(m.id)}>
@@ -1215,23 +1354,6 @@ export default function App() {
           </div>
         ) : (
           <div className="workspace">
-            {L.toolbar && module === "lv" && <aside className="toolbar">
-              <button {...tb("tool.newGroup", noStruct())} onClick={() => newGroup(false)}><Icon name="group" /></button>
-              <button {...tb("tool.newSubGroup", noStruct())} onClick={() => newGroup(true)}><Icon name="subgroup" /></button>
-              <button {...tb("tool.newPosition", noStruct())} onClick={newPosition}><Icon name="plus" /></button>
-              <hr />
-              <button {...tb("tool.newHint", [!formatSupports("newTexts"), why.fmt], noStruct())} onClick={() => newText("hint")}><Icon name="info" /></button>
-              <button {...tb("tool.newExecution", [!formatSupports("newTexts"), why.fmt], noStruct())} onClick={() => newText("execution")}><Icon name="exec" /></button>
-              <button {...tb("tool.newPreamble", [!formatSupports("newTexts"), why.fmt], noStruct())} onClick={() => newText("preamble")}><Icon name="para" /></button>
-              <hr />
-              <button {...tb("edit.undo", [!docApi.canUndo, why.undo])} onClick={docApi.undo}><Icon name="undo" /></button>
-              <button {...tb("edit.redo", [!docApi.canRedo, why.redo])} onClick={docApi.redo}><Icon name="redo" /></button>
-              <button {...tb("edit.delete", [!sel.ids.length, why.sel], noStruct())} onClick={() => deleteSelected()}><Icon name="trash" /></button>
-              <hr />
-              <button {...tb("edit.renumber", noStruct())} onClick={() => doRenumber(false)}><Icon name="renumber" /></button>
-              <button {...tb("edit.bulk", noStruct())} onClick={() => setDialog("bulk")}><Icon name="gear" /></button>
-              <button {...tb("extras.check")} onClick={() => setDialog("check")}><Icon name="check" /></button>
-            </aside>}
 
             {proj && L.project && (
               <nav className="project-panel" style={{ width: L.projectWidth }}>
@@ -1240,19 +1362,34 @@ export default function App() {
                   <b>{proj.project.name || "-"}</b>
                   {proj.project.client && <small>{proj.project.client.split(/\r?\n/)[0]}</small>}
                 </button>
-                {proj.project.lvs.map((r) => (
-                  <div key={r.fileName} className={`pp-lv ${r.fileName.toLowerCase() === doc.name.toLowerCase() ? "on" : ""}`}>
+                {proj.project.lvs.map((r, i) => (
+                  <div key={r.fileName} className={`pp-lv ${r.fileName.toLowerCase() === doc.name.toLowerCase() ? "on" : ""} ${dragLv !== null && dragLv !== i ? "drop-ok" : ""}`}
+                    draggable={can(P, "editStructure")} title={can(P, "editStructure") ? t("tip.project.drag") : undefined}
+                    onDragStart={(e) => { setDragLv(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", r.fileName); }}
+                    onDragEnd={() => setDragLv(null)}
+                    onDragOver={(e) => { if (dragLv !== null) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }}
+                    onDrop={(e) => { e.preventDefault(); if (dragLv !== null) void moveProjectLv(dragLv, i); setDragLv(null); }}>
                     <button className="pp-lv-open" onClick={() => openProjectLv(r.fileName)} title={t("tip.project.lv", { file: r.fileName })}>
                       <span>{r.title || r.fileName}</span>
                       <small>{formatNumber(D(r.net || 0), 2, locale)} {proj.project.currencySymbol}</small>
                     </button>
                     <span className="pp-lv-tools">
+                      <button className="icon-btn" {...tb("project.moveUp", [!can(P, "editStructure"), why.edit], [i === 0, t("why.isFirst")])} onClick={() => moveProjectLv(i, i - 1)}>↑</button>
+                      <button className="icon-btn" {...tb("project.moveDown", [!can(P, "editStructure"), why.edit], [i === proj.project.lvs.length - 1, t("why.isLast")])} onClick={() => moveProjectLv(i, i + 1)}>↓</button>
                       <button className="icon-btn" {...tb("project.renameLv", [!can(P, "editStructure"), why.edit])} onClick={() => setRenameLv({ fileName: r.fileName, title: r.title || "" })}>✎</button>
                       <button className="icon-btn" {...tb("project.removeLv", [!can(P, "editStructure"), why.edit])} onClick={() => removeProjectLv(r.fileName)}>✕</button>
                     </span>
                   </div>
                 ))}
-                <button className="pp-add" {...tb("project.addLv", [!can(P, "editStructure"), why.edit])} onClick={() => setDialog("addLv")}>+ {t("project.addLvShort")}</button>
+                <div className="pp-add-wrap" onMouseLeave={() => setAddMenu(false)}>
+                  <button className="pp-add" {...tb("project.addMenu", [!can(P, "editStructure"), why.edit])} onClick={() => setAddMenu(!addMenu)}>+ {t("project.addLvShort")} ▾</button>
+                  {addMenu && (
+                    <div className="menu-pop pp-add-pop">
+                      <button title={t("tip.project.newLv")} onClick={() => { setAddMenu(false); setDialog("addLv"); }}><span className="mi-check" /><span className="mi-label">{t("project.newLv")}</span><span /></button>
+                      <button title={t("tip.project.importLv")} onClick={() => { setAddMenu(false); void pickLvToImport(); }}><span className="mi-check" /><span className="mi-label">{t("project.importLv")}</span><span /></button>
+                    </div>
+                  )}
+                </div>
                 <div className="pp-sum">
                   <small>{t("project.netTotal")}</small>
                   <b>{formatNumber(proj.project.lvs.reduce((a, r) => a.plus(D(r.net || 0)), D(0)), 2, locale)} {proj.project.currencySymbol}</b>
@@ -1260,6 +1397,28 @@ export default function App() {
               </nav>
             )}
             {proj && L.project && <Splitter dir="x" title={t("view.dragResize")} onDrag={(d) => dragTo("projectWidth", d, 1)} onEnd={endDrag} />}
+            {module === "lv" && L.structureTools && (
+              <aside className="struct-tools" role="toolbar">
+                {([
+                  ["tool.newGroup", "group", () => newGroup(false), insertBlock(probe.group, "sibling")],
+                  ["tool.newSubGroup", "subgroup", () => newGroup(true), insertBlock(probe.group, "inside")],
+                  ["tool.newPosition", "plus", newPosition, insertBlock(probe.position, "auto")],
+                  null,
+                  ["tool.newHint", "info", () => newText("hint"), !formatSupports("newTexts") ? why.fmt : insertBlock(probe.hint, "auto")],
+                  ["tool.newExecution", "exec", () => newText("execution"), !formatSupports("newTexts") ? why.fmt : insertBlock(probe.exec, "auto")],
+                  ["tool.newPreamble", "para", () => newText("preamble"), !formatSupports("newTexts") ? why.fmt : ""],
+                ] as ([string, string, () => void, string] | null)[]).map((x, i) => {
+                  if (!x) return <hr key={i} />;
+                  const [key, icon, act, block] = x;
+                  const reason = !canStruct ? why.edit : block;
+                  return (
+                    <button key={key} disabled={!!reason} title={tip(key, { disabled: !!reason, reason })} onClick={act}>
+                      <Icon name={icon} size={20} /><span>{t(key)}</span>
+                    </button>
+                  );
+                })}
+              </aside>
+            )}
             {module === "bids" && <PriceCheckView lv={lv} onJump={(id) => { setModule("lv"); jumpTo(id); }} />}
             {module === "comparison" && <PriceComparisonView lv={lv} exportName={() => budgetFileName(exportMaster(), new Date(), "Preisspiegel")} readOnly={doc.readOnly || !canPrices} update={mutate} onError={fail} onInfo={info} />}
             <div className={`main-area dock-${L.propsDock}`} style={module !== "lv" ? { display: "none" } : undefined}>
@@ -1315,7 +1474,7 @@ export default function App() {
         )}
 
         <footer className="statusbar">
-          <span className="file">{lv ? doc.name || t("app.untitled") : ""}{(doc.dirty || proj?.sidecarDirty) && <span className="dirty" title={t("app.unsaved")}> ●</span>}</span>
+          <span className="file">{lv ? doc.name || t("app.untitled") : ""}{(doc.dirty || proj?.sidecarDirty || proj?.projDirty) && <span className="dirty" title={t("app.unsaved")}> ●</span>}</span>
           <div className="spacer" />
           {lv && totals && cur && (
             <>
@@ -1405,6 +1564,11 @@ export default function App() {
         {dialog === "addLv" && proj && (
           <NameDialog title={t("file.addLv")} label={t("wiz.lvName")} initial={`LV ${proj.project.lvs.length + 1}`} hint={t("project.addLvHint")}
             preview={(v) => lvFileName(projectBase(), v)} onClose={() => setDialog(null)} onOk={addLvToOpenProject} />
+        )}
+        {dialog === "importLv" && proj && importSrc && (
+          <NameDialog title={t("project.importTitle")} label={t("wiz.lvName")} initial={importSrc.lv.meta.lvName || importSrc.srcName.replace(/\.aslv$/i, "")}
+            hint={[t("project.importHint", { file: importSrc.srcName }), isTauri ? "" : t("project.importBrowserHint")].filter(Boolean).join(" ")}
+            preview={(v) => uniqueLvFileName(proj.project, lvFileName(projectBase(), v))} onClose={() => { setDialog(null); setImportSrc(null); }} onOk={importLvToProject} />
         )}
         {renameLv && (
           <NameDialog title={t("project.renameLv")} label={t("wiz.lvName")} initial={renameLv.title} hint={t("project.renameHint", { file: renameLv.fileName })}

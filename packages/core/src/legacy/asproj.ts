@@ -275,3 +275,55 @@ export function readAsproj(data: string | Uint8Array, file?: string): Project {
     throw err;
   }
 }
+
+const sameFile = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Removes an LV from the project list; writeAsproj drops its ProjLVItem. The file stays on disk. */
+export function removeLvFromProject(project: Project, fileName: string): Project {
+  return { ...project, lvs: project.lvs.filter((r) => !sameFile(r.fileName, fileName)) };
+}
+
+/** Renames the cached LV title (ProjLV Text1); the file name stays. */
+export function renameProjectLv(project: Project, fileName: string, title: string): Project {
+  return { ...project, lvs: project.lvs.map((r) => (sameFile(r.fileName, fileName) ? { ...r, title } : r)) };
+}
+
+/**
+ * Moves one LV inside the project. ProjLVItem has no index attribute in
+ * AVAPLAN 2017, the order is the element order, which writeAsproj follows.
+ */
+export function moveLvInProject(project: Project, fromIndex: number, toIndex: number): Project {
+  const n = project.lvs.length;
+  if (fromIndex < 0 || fromIndex >= n || toIndex < 0 || toIndex >= n || fromIndex === toIndex) return project;
+  const lvs = [...project.lvs];
+  const [m] = lvs.splice(fromIndex, 1);
+  lvs.splice(toIndex, 0, m);
+  return { ...project, lvs };
+}
+
+/** Sets the LV order by file names; unknown names are ignored, missing ones keep their place at the end. */
+export function reorderProjectLvs(project: Project, fileNames: string[]): Project {
+  const picked = fileNames.map((f) => project.lvs.find((r) => sameFile(r.fileName, f))).filter((r): r is ProjectLvRef => !!r);
+  const uniq = [...new Set(picked)];
+  return { ...project, lvs: [...uniq, ...project.lvs.filter((r) => !uniq.includes(r))] };
+}
+
+/** File name not yet used in the project: "X.aslv", else "X_2.aslv", "X_3.aslv", ... */
+export function uniqueLvFileName(project: Project, fileName: string, taken: string[] = []): string {
+  const used = [...project.lvs.map((r) => r.fileName), ...taken];
+  const base = fileName.replace(/\.aslv$/i, "");
+  let name = `${base}.aslv`;
+  for (let i = 2; used.some((u) => sameFile(u, name)); i++) name = `${base}_${i}.aslv`;
+  return name;
+}
+
+/**
+ * Takes an existing LV into the project: project master data overwrite the LV
+ * master data (syncProjectMasterToLv), the LV name is set and the LV is listed
+ * under fileName. The rest of the LV, incl. its legacy XML, stays as it is.
+ */
+export function importLvIntoProject(project: Project, lv: Lv, lvName: string, fileName: string): { project: Project; lv: Lv } {
+  syncProjectMasterToLv(project, lv);
+  if (lvName.trim()) lv.meta.lvName = lvName.trim();
+  return { project: addLvToProject(project, fileName, lv), lv };
+}

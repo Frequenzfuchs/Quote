@@ -12,6 +12,12 @@ const PATHS: Record<string, string> = {
   renumber: "M4 6h2v6M4 12h4M4 16h3a1 1 0 0 1 0 2H5a1 1 0 0 0 0 2h3M12 6h8M12 12h8M12 18h8",
   gear: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1",
   check: "M5 12l4 4L19 6",
+  file: "M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6",
+  open: "M3 7V5h6l2 2h10v3M3 7v12h16l3-9H6l-3 9",
+  save: "M5 3h11l3 3v15H5zM8 3v5h8V3M8 21v-7h8v7",
+  project: "M3 6h7l2 2h9v11H3zM12 12v5M9.5 14.5h5",
+  bulk: "M4 6h16M4 12h16M4 18h10M17 16l2 2 3-3",
+  budget: "M6 3h12v18H6zM9 7h6M9 11h6M9 15h3M15 15h0",
   firstline: "M4 4h16M12 20V9M8 13l4-4 4 4",
   clear: "M6 6l12 12M4 20h8M9 4h9M13 4l-4 16",
 };
