@@ -195,8 +195,8 @@ describe("offer to LV", () => {
     expect(lv.nodes).toHaveLength(2);
     const ps = positions(lv);
     expect(ps.map((p) => p.oz)).toEqual(["02.01.0010", "02.01.0020", "02.02.0010", "02.02.0020"]);
-    expect(lv.wonga!.offers[0]).toMatchObject({ supplier: "Tischlerei Holzwerk KG", offerNo: "4711/26", file: "holzwerk.pdf" });
-    lv.wonga!.markup = "15";
+    expect(lv.quote!.offers[0]).toMatchObject({ supplier: "Tischlerei Holzwerk KG", offerNo: "4711/26", file: "holzwerk.pdf" });
+    lv.quote!.markup = "15";
     const cp = computeClientPrices(lv, { basis: { type: "offer" } });
     expect(cp.purchaseNet.toString()).toBe("6694");
     expect(cp.clientNet.toNumber()).toBeCloseTo(6694 * 1.15, 1);

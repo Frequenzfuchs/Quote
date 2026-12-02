@@ -15,7 +15,7 @@ import { walk } from "./tree";
 export type MarkupSource = "position" | "group" | "lv" | "project" | "none";
 
 export interface ClientPriceOptions {
-  /** Purchase price basis; default lv.wonga.priceBasis, else the cost estimate. */
+  /** Purchase price basis; default lv.quote.priceBasis, else the cost estimate. */
   basis?: PriceBasis;
   /** Project default markup in percent. */
   defaultMarkup?: Dec;
@@ -65,7 +65,7 @@ export interface ClientPrices {
 
 /** Markup that applies to a node, with the level it comes from. */
 export function resolveMarkup(lv: Lv, nodeId: Id, path: GroupNode[], defaultMarkup?: Dec): { percent: Decimal; source: MarkupSource } {
-  const ex = lv.wonga;
+  const ex = lv.quote;
   const own = ex?.nodeMarkups[nodeId];
   if (own !== undefined && own !== "") return { percent: D(own), source: "position" };
   for (let i = path.length - 1; i >= 0; i--) {
@@ -85,7 +85,7 @@ function purchasePrice(lv: Lv, p: PositionNode, basis: PriceBasis, fallback: boo
     return { ep: bp?.unitPrice ?? null, qty };
   }
   if (basis.type === "offer") {
-    const o = lv.wonga?.origins[p.id];
+    const o = lv.quote?.origins[p.id];
     const fits = o?.unitPrice !== undefined && (!basis.offerId || o.offerId === basis.offerId);
     if (fits) return { ep: o!.unitPrice!, qty: p.quantity };
     return { ep: fallback ? p.unitPrice : null, qty: p.quantity };
@@ -94,7 +94,7 @@ function purchasePrice(lv: Lv, p: PositionNode, basis: PriceBasis, fallback: boo
 }
 
 export function computeClientPrices(lv: Lv, opts: ClientPriceOptions = {}): ClientPrices {
-  const basis = opts.basis ?? lv.wonga?.priceBasis ?? { type: "cost" };
+  const basis = opts.basis ?? lv.quote?.priceBasis ?? { type: "cost" };
   const epDec = opts.unitPriceDecimals ?? 2;
   const cur = lv.settings.currency.decimals;
   const qDec = lv.settings.quantityDecimals;
@@ -152,10 +152,10 @@ export function applyClientPricesToCostEstimate(lv: Lv, opts: ClientPriceOptions
     const cp = prices.positions.get(n.id);
     if (cp?.clientUnitPrice) n.unitPrice = cp.clientUnitPrice.toString();
   });
-  if (out.wonga) {
-    out.wonga.markup = undefined;
-    out.wonga.nodeMarkups = {};
-    out.wonga.priceBasis = { type: "cost" };
+  if (out.quote) {
+    out.quote.markup = undefined;
+    out.quote.nodeMarkups = {};
+    out.quote.priceBasis = { type: "cost" };
   }
   out.modifiedAt = new Date().toISOString();
   return out;

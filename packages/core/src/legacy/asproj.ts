@@ -5,8 +5,9 @@
 import { errorInfo, log, snippet } from "../log";
 import { compute } from "../calc";
 import type { Lv } from "../model";
+import { createLv } from "../factory";
 import type { ProjectExtras } from "../sidecar";
-import { avaNow, avaNum } from "./aslv";
+import { avaCurrency, avaNow, avaNum } from "./aslv";
 import { attr, child, children, cloneX, el, params, parseXml, serializeXml, setAttr, setParam, type XDoc, type XNode } from "./xml";
 
 export interface ProjectLvRef {
@@ -19,7 +20,7 @@ export interface ProjectLvRef {
 }
 
 export interface Project {
-  format: "wonga-project";
+  format: "quote-project";
   name: string;
   description: string;
   client: string;
@@ -30,8 +31,8 @@ export interface Project {
   createdAt: string;
   modifiedAt: string;
   legacy?: { doc: XDoc };
-  /** wonga-only data, saved in "P.asproj_wonga" (see sidecar.ts). */
-  wonga?: ProjectExtras;
+  /** quote-only data, saved in "P.asproj_quote" (see sidecar.ts). */
+  quote?: ProjectExtras;
 }
 
 export function isAsproj(data: string | Uint8Array): boolean {
@@ -53,7 +54,7 @@ function readAsprojInner(data: string | Uint8Array): Project {
     return { fileName: attr(it, "FileName") ?? "", title: lp.get("Text1") ?? "", vatRate: lp.get("LVMwSt") ?? "", net: bp.get("GB") ?? "0", gross: bp.get("GBBrutto") ?? "0" };
   });
   return {
-    format: "wonga-project",
+    format: "quote-project",
     name: p.get("ProjName") ?? "",
     description: p.get("ProjBez") ?? "",
     client: p.get("ProjAGAdr") ?? "",
@@ -81,9 +82,123 @@ function newProjLvItem(fileName: string, now: string): XNode {
   ]);
 }
 
-export function createProject(name: string): Project {
-  const now = avaNow();
-  return { format: "wonga-project", name, description: "", client: "", author: "", vatRate: "19", currencySymbol: "€", lvs: [], createdAt: now, modifiedAt: now };
+/** Master data of a project as entered in the "Neues Projekt" dialog. */
+export interface ProjectMaster {
+  /** Customer name (Kunde), first line of ProjAGAdr. */
+  client: string;
+  /** Customer address, multi-line; follows the name in ProjAGAdr. */
+  clientAddress?: string;
+  /** Project name (ProjName). */
+  project: string;
+  /** Project description (ProjBez). */
+  description?: string;
+  /** Creator initials or name (ProjLVErsteller). */
+  creator?: string;
+  /** VAT in percent, default "19". */
+  vatRate?: string;
+  /** ISO code or symbol, default "€". */
+  currency?: string;
+  /** Project date, default now. */
+  date?: Date;
+}
+
+/** ProjAGAdr as AVAPLAN stores it: name and address lines separated by CR LF. */
+export function clientAddressText(client: string, address?: string): string {
+  return [client, ...(address ?? "").split(/\r?\n/)].map((l) => l.trim()).filter(Boolean).join("\r\n");
+}
+
+/** Master data read back from a project (client = first line of ProjAGAdr). */
+export function projectMasterOf(project: Project): ProjectMaster {
+  const lines = project.client.split(/\r?\n/);
+  const d = project.createdAt ? new Date(project.createdAt) : undefined;
+  return {
+    client: (lines[0] ?? "").trim(),
+    clientAddress: lines.slice(1).join("\n").trim(),
+    project: project.name,
+    description: project.description,
+    creator: project.author,
+    vatRate: project.vatRate,
+    currency: project.currencySymbol,
+    date: d && !Number.isNaN(d.getTime()) ? d : undefined,
+  };
+}
+
+/**
+ * New project in the structure AVAPLAN 2017 writes: no XML declaration, root
+ * AVAPLANProject V1.0, Project with the six parameters in AVAPLAN order and an
+ * empty ProjLVList. A plain string is taken as the project name (old signature).
+ */
+export function createProject(master: ProjectMaster | string): Project {
+  const m: ProjectMaster = typeof master === "string" ? { client: "", project: master } : master;
+  const now = avaNow(m.date ?? new Date());
+  const P = (n: string, v: string) => el("Parameter", [["Name", n], ["Value", v]]);
+  const p: Project = {
+    format: "quote-project",
+    name: m.project,
+    description: m.description ?? "",
+    client: clientAddressText(m.client, m.clientAddress),
+    author: m.creator ?? "",
+    vatRate: avaNum(m.vatRate || "19"),
+    currencySymbol: avaCurrency(m.currency ?? "€").symbol,
+    lvs: [],
+    createdAt: now,
+    modifiedAt: now,
+  };
+  const pr = el("Project", [["CreateDate", now], ["ChangeDate", now]], [
+    el("ParameterList", [], [
+      P("ProjName", p.name),
+      P("ProjBez", p.description),
+      P("ProjAGAdr", p.client),
+      P("ProjLVErsteller", p.author),
+      P("ProjMwSt", p.vatRate),
+      P("ProjWaehrung", p.currencySymbol),
+    ]),
+    el("ProjLVList"),
+  ]);
+  p.legacy = { doc: { prolog: "", epilog: "\r\n", root: el("AVAPLANProject", [["V", "V1.0"]], [pr]) } };
+  return p;
+}
+
+/** Changes the master data of a project; the LVs follow with syncProjectMasterToLv. */
+export function setProjectMaster(project: Project, master: ProjectMaster): Project {
+  return {
+    ...project,
+    name: master.project,
+    description: master.description ?? "",
+    client: clientAddressText(master.client, master.clientAddress),
+    author: master.creator ?? "",
+    vatRate: avaNum(master.vatRate || "19"),
+    currencySymbol: avaCurrency(master.currency ?? "€").symbol,
+  };
+}
+
+/**
+ * Copies the project master data into the LV parameters AVAPLAN uses for it:
+ * LVPrName (project name), LVPrBez (description), LVAGAdr (client and address),
+ * LVErsteller, LVMwSt, LVWaehrung. Mutates and returns the LV.
+ */
+export function syncProjectMasterToLv(project: Project, lv: Lv): Lv {
+  lv.meta.projectName = project.name;
+  lv.meta.projectDescription = project.description;
+  lv.meta.client = project.client;
+  lv.meta.author = project.author;
+  lv.settings.vatRate = project.vatRate || "19";
+  const c = avaCurrency(project.currencySymbol);
+  if (lv.settings.currency.symbol !== c.symbol) lv.settings.currency = c;
+  return lv;
+}
+
+/** New LV for the project in the AVAPLAN 2017 structure (see templateDoc in aslv.ts). */
+export function createLvForProject(project: Project, lvName: string): Lv {
+  const lv = createLv();
+  lv.meta.lvName = lvName;
+  lv.meta.lvNumber = "0000";
+  return syncProjectMasterToLv(project, lv);
+}
+
+/** Adds the LV as ProjLVItem with the AVAPLAN cache (BieterList, Ordering, Summary, Contract), or updates it. */
+export function addLvToProject(project: Project, fileName: string, lv: Lv): Project {
+  return updateProjectLv(project, fileName, lv);
 }
 
 /** Updates the cached totals and title of one LV in the project (after saving that LV). */

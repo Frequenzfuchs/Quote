@@ -30,13 +30,13 @@ function demoLv(): Lv {
 
 describe("sidecar", () => {
   it("names the file after the full file name", () => {
-    expect(sidecarName("C:\\p\\T_L.aslv")).toBe("C:\\p\\T_L.aslv_wonga");
-    expect(sidecarName("/x/BEC.asproj")).toBe("/x/BEC.asproj_wonga");
+    expect(sidecarName("C:\\p\\T_L.aslv")).toBe("C:\\p\\T_L.aslv_quote");
+    expect(sidecarName("/x/BEC.asproj")).toBe("/x/BEC.asproj_quote");
   });
 
   it("gives defaults without or with broken sidecar", () => {
     const lv = applySidecar(demoLv(), readSidecar(null));
-    expect(lv.wonga).toMatchObject({ nodeMarkups: {}, origins: {}, offers: [] });
+    expect(lv.quote).toMatchObject({ nodeMarkups: {}, origins: {}, offers: [] });
     expect(readSidecar("{kaputt")).toBeNull();
     expect(readSidecar('{"format":"other"}')).toBeNull();
     expect(lvSidecarText(lv)).toBeNull();
@@ -46,34 +46,34 @@ describe("sidecar", () => {
     const lv = applySidecar(demoLv(), null);
     const [wand] = positions(lv);
     const g = lv.nodes[0];
-    lv.wonga!.markup = "15";
-    lv.wonga!.nodeMarkups[g.id] = "20";
-    lv.wonga!.origins[wand.id] = { source: "pdf", supplier: "Holz GmbH", offerNo: "A-1", unitPrice: "100" };
-    lv.wonga!.budget.remarks = { [wand.id]: "inkl. Montage" };
-    lv.wonga!.budget.notIncluded = ["VAT"];
-    lv.wonga!.extra.future = { a: 1 };
-    lv.wonga!.orphans.push({ oz: "99.99.9999", markup: "5" });
+    lv.quote!.markup = "15";
+    lv.quote!.nodeMarkups[g.id] = "20";
+    lv.quote!.origins[wand.id] = { source: "pdf", supplier: "Holz GmbH", offerNo: "A-1", unitPrice: "100" };
+    lv.quote!.budget.remarks = { [wand.id]: "inkl. Montage" };
+    lv.quote!.budget.notIncluded = ["VAT"];
+    lv.quote!.extra.future = { a: 1 };
+    lv.quote!.orphans.push({ oz: "99.99.9999", markup: "5" });
     const text = writeSidecar(extractSidecar(lv));
     const sc = JSON.parse(text);
-    expect(sc.format).toBe("wonga-sidecar");
+    expect(sc.format).toBe("quote-sidecar");
     expect(sc.version).toBe(1);
     expect(text).toContain('\n  "kind": "lv"');
 
     const lv2 = applySidecar(lv, readSidecar(text));
-    expect(lv2.wonga!.markup).toBe("15");
-    expect(lv2.wonga!.nodeMarkups[g.id]).toBe("20");
-    expect(lv2.wonga!.origins[wand.id].supplier).toBe("Holz GmbH");
-    expect(lv2.wonga!.budget.remarks![wand.id]).toBe("inkl. Montage");
-    expect(lv2.wonga!.budget.notIncluded).toEqual(["VAT"]);
-    expect(lv2.wonga!.extra.future).toEqual({ a: 1 });
-    expect(lv2.wonga!.orphans).toHaveLength(1);
+    expect(lv2.quote!.markup).toBe("15");
+    expect(lv2.quote!.nodeMarkups[g.id]).toBe("20");
+    expect(lv2.quote!.origins[wand.id].supplier).toBe("Holz GmbH");
+    expect(lv2.quote!.budget.remarks![wand.id]).toBe("inkl. Montage");
+    expect(lv2.quote!.budget.notIncluded).toEqual(["VAT"]);
+    expect(lv2.quote!.extra.future).toEqual({ a: 1 });
+    expect(lv2.quote!.orphans).toHaveLength(1);
     expect(JSON.parse(writeSidecar(extractSidecar(lv2)))).toEqual(sc);
   });
 
   it("project sidecar keeps defaults and unknown keys", () => {
-    const p = applyProjectSidecar(createProject("X"), readSidecar('{"format":"wonga-sidecar","version":1,"kind":"project","markup":"12","budget":{"foreignCurrency":{"code":"USD","rate":"1.3"}},"lvs":{"a.aslv":{"include":false}},"x":2}'));
-    expect(p.wonga!.markup).toBe("12");
-    expect(p.wonga!.budget.foreignCurrency!.rate).toBe("1.3");
+    const p = applyProjectSidecar(createProject("X"), readSidecar('{"format":"quote-sidecar","version":1,"kind":"project","markup":"12","budget":{"foreignCurrency":{"code":"USD","rate":"1.3"}},"lvs":{"a.aslv":{"include":false}},"x":2}'));
+    expect(p.quote!.markup).toBe("12");
+    expect(p.quote!.budget.foreignCurrency!.rate).toBe("1.3");
     const out = extractProjectSidecar(p);
     expect(out).toMatchObject({ kind: "project", markup: "12", x: 2, lvs: { "a.aslv": { include: false } } });
   });
@@ -83,9 +83,9 @@ describe("client prices", () => {
   it("cascades markups and skips Bedarfspositionen", () => {
     const lv = applySidecar(demoLv(), null);
     const [wand, rabatt, bedarf, teppich, lkw] = positions(lv);
-    lv.wonga!.markup = "10";
-    lv.wonga!.nodeMarkups[lv.nodes[0].id] = "20"; // group "Bau"
-    lv.wonga!.nodeMarkups[teppich.id] = "33.333";
+    lv.quote!.markup = "10";
+    lv.quote!.nodeMarkups[lv.nodes[0].id] = "20"; // group "Bau"
+    lv.quote!.nodeMarkups[teppich.id] = "33.333";
     const r = computeClientPrices(lv, { defaultMarkup: "5" });
     expect(r.positions.get(wand.id)!.clientUnitPrice!.toString()).toBe("120");
     expect(r.positions.get(wand.id)!.markupSource).toBe("group");
@@ -100,7 +100,7 @@ describe("client prices", () => {
     expect(r.clientNet.toString()).toBe("1572.72");
     expect(r.purchaseNet.toString()).toBe("1379.56"); // 300 - 50 + 129.57 + 999.99
     // Project default applies without LV markup.
-    lv.wonga!.markup = undefined;
+    lv.quote!.markup = undefined;
     expect(computeClientPrices(lv, { defaultMarkup: "5" }).positions.get(lkw.id)!.markupSource).toBe("project");
   });
 
@@ -112,7 +112,7 @@ describe("client prices", () => {
     expect(r.positions.get(wand.id)!.purchaseUnitPrice!.toString()).toBe("90");
     expect(r.positions.get(teppich.id)!.missing).toBe(true);
     expect(r.missingCount).toBe(3);
-    lv.wonga!.origins[teppich.id] = { source: "pdf", unitPrice: "11" };
+    lv.quote!.origins[teppich.id] = { source: "pdf", unitPrice: "11" };
     r = computeClientPrices(lv, { basis: { type: "offer" } });
     expect(r.positions.get(teppich.id)!.purchaseUnitPrice!.toString()).toBe("11");
     expect(r.positions.get(wand.id)!.purchaseUnitPrice!.toString()).toBe("100");
@@ -120,12 +120,12 @@ describe("client prices", () => {
 
   it("writes client prices into the cost estimate only on request", () => {
     const lv = applySidecar(demoLv(), null);
-    lv.wonga!.markup = "10";
+    lv.quote!.markup = "10";
     const before = writeAslvXml(lv);
     expect(positions(lv)[0].unitPrice).toBe("100");
     const out = applyClientPricesToCostEstimate(lv);
     expect(positions(out)[0].unitPrice).toBe("110");
-    expect(out.wonga!.markup).toBeUndefined();
+    expect(out.quote!.markup).toBeUndefined();
     expect(writeAslvXml(lv)).toBe(before);
   });
 });
@@ -138,7 +138,7 @@ function cachedValues(bytes: Uint8Array) {
 describe("budget export", () => {
   it("local layout: formulas and totals", async () => {
     const lv = applySidecar(demoLv(), null);
-    lv.wonga!.markup = "10";
+    lv.quote!.markup = "10";
     const p = createProject("Messe");
     p.client = "Samsung UK";
     const bytes = await exportBudgetXlsx(p, [lv], "local", { date: new Date(2026, 11, 2) });
@@ -158,23 +158,44 @@ describe("budget export", () => {
     expect(wb.Sheets["Gate"]["E2"].v).toBeCloseTo(net, 2);
   });
 
-  it("international layout: currency formulas and German labels", async () => {
+  it("international layout: overview per LV, currency formulas and German labels", async () => {
     const lv = applySidecar(demoLv(), null);
-    lv.wonga!.budget.notIncluded = ["Strom", "MwSt."];
+    lv.quote!.budget.notIncluded = ["Strom", "MwSt."];
     const bytes = await exportBudgetXlsx(createProject("Paris"), [lv], "international", { language: "de", foreignCurrency: { code: "USD", symbol: "$", rate: "1.3" } });
     const wb = cachedValues(bytes);
     const ov = wb.Sheets[wb.SheetNames[0]];
-    expect(wb.SheetNames.slice(1)).toEqual(["1. Bau", "2. Logistik"]);
-    expect(ov["J5"].v).toBe(1.3);
+    expect(wb.SheetNames.slice(1)).toEqual(["1. Stand Halle 5"]);
+    expect(ov["E5"].v).toBe(1.3);
+    expect(ov["B8"].v).toBe("Stand Halle 5");
+    expect(ov["C8"].v).toBe("Bau, Logistik");
+    expect(ov["D8"].f).toMatch(/^'1\. Stand Halle 5'!G\d+$/);
     const total = Object.keys(ov).find((k) => ov[k].v === "Gesamt")!;
     const r = Number(total.replace(/\D/g, ""));
     const net = Number(computeClientPrices(lv).clientNet.toString());
-    expect(ov[`I${r}`].v).toBeCloseTo(net, 2);
-    expect(ov[`J${r}`].f).toBe(`I${r}*$J$5`);
-    expect(ov[`J${r}`].v).toBeCloseTo(net * 1.3, 2);
+    expect(ov[`D${r}`].v).toBeCloseTo(net, 2);
+    expect(ov[`E${r}`].f).toBe(`D${r}*$E$5`);
+    expect(ov[`E${r}`].v).toBeCloseTo(net * 1.3, 2);
     expect(Object.values(ov).some((c) => (c as XLSX.CellObject)?.v === "Nicht enthalten:")).toBe(true);
-    const d = wb.Sheets["1. Bau"];
-    expect(Object.values(d).some((c) => typeof (c as XLSX.CellObject)?.f === "string" && (c as XLSX.CellObject).f!.includes("$J$5"))).toBe(true);
+    const d = wb.Sheets["1. Stand Halle 5"];
+    expect(Object.values(d).some((c) => typeof (c as XLSX.CellObject)?.f === "string" && (c as XLSX.CellObject).f!.includes("$E$5"))).toBe(true);
+    const ref = ov["D8"].f.split("!")[1];
+    expect(d[ref].v).toBeCloseTo(net, 2);
+  });
+
+  it("international layout: sections per group on request, unique short sheet names", async () => {
+    const lv = applySidecar(demoLv(), null);
+    const bytes = await exportBudgetXlsx(createProject("Paris"), [lv], "international", { sections: "group" });
+    expect(cachedValues(bytes).SheetNames.slice(1)).toEqual(["1. Bau", "2. Logistik"]);
+    const a = applySidecar(demoLv(), null);
+    const b = applySidecar(demoLv(), null);
+    a.meta.lvName = b.meta.lvName = "Sehr langer Name: mit / unzulässigen * Zeichen und mehr";
+    const names = cachedValues(await exportBudgetXlsx(createProject("P"), [a, b], "international")).SheetNames;
+    expect(names.length).toBe(3);
+    expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(3);
+    for (const n of names) {
+      expect(n.length).toBeLessThanOrEqual(31);
+      expect(n).not.toMatch(/[\[\]:*?/\\]/);
+    }
   });
 });
 
@@ -194,14 +215,14 @@ describe.skipIf(!has)("budget export from BEC fixtures", () => {
     const net = Object.keys(ov).find((k) => ov[k].v === "TTL Net")!;
     expect(ov[`K${net.replace(/\D/g, "")}`].v).toBeCloseTo(76162 + 65000 + 63173.21, 2);
     // Markup 10 % on the whole project.
-    project.wonga!.markup = "10";
-    project.wonga!.budget.notIncluded = ["VAT", "Electricity and connections", "Venue rental"];
+    project.quote!.markup = "10";
+    project.quote!.budget.notIncluded = ["VAT", "Electricity and connections", "Venue rental"];
     const intl = await exportBudgetXlsx(project, lvs, "international", { date, foreignCurrency: { code: "GBP", symbol: "£", rate: "0.85" } });
     const wb2 = XLSX.read(intl, { type: "array" });
     const ov2 = wb2.Sheets[wb2.SheetNames[0]];
     const tot = Object.keys(ov2).find((k) => ov2[k].v === "Total")!;
     const expected = lvs.reduce((s, lv) => s + Number(computeClientPrices(lv, { defaultMarkup: "10" }).clientNet.toString()), 0);
-    expect(ov2[`I${tot.replace(/\D/g, "")}`].v).toBeCloseTo(expected, 2);
+    expect(ov2[`D${tot.replace(/\D/g, "")}`].v).toBeCloseTo(expected, 2);
     // The .aslv files stay untouched by the export.
     for (const r of project.lvs) {
       const bytes = new Uint8Array(readFileSync(join(dir, r.fileName)));
@@ -236,10 +257,68 @@ describe("budget logo and company footer", () => {
     const files = unzipSync(await exportBudgetXlsx(project, [lv], "local", { date: new Date(2026, 11, 2) }));
     expect(Object.keys(files).filter((k) => k.endsWith(".png"))).toHaveLength(1);
     const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
+    // Logo in the page header of overview and LV sheet (every printed page), not on the Gate sheet.
+    expect(sheet).toContain("<oddHeader>&amp;R&amp;G</oddHeader>");
+    expect(sheet).toContain('<legacyDrawingHF r:id="rIdQuoteHF"/>');
+    expect(strFromU8(files["xl/worksheets/sheet2.xml"])).toContain("legacyDrawingHF");
+    expect(strFromU8(files["xl/worksheets/sheet3.xml"])).not.toContain("legacyDrawingHF");
+    expect(strFromU8(files["xl/drawings/vmlDrawingQuoteHF1.vml"])).toMatch(/v:shape id="RH"[\s\S]*height:34\.0pt/);
+    expect(strFromU8(files["[Content_Types].xml"])).toContain('Extension="vml"');
+    expect(sheet).toContain('scale="100"');
+    expect(sheet).not.toContain("fitToPage");
     expect(sheet).toContain("Cheil Germany GmbH");
     expect(sheet).toContain("HRB 6360 | USt-IdNr.: DE237911006");
     const off = unzipSync(await exportBudgetXlsx(project, [lv], "local", { logo: null, footer: null }));
     expect(Object.keys(off).some((k) => k.endsWith(".png"))).toBe(false);
     expect(strFromU8(off["xl/worksheets/sheet1.xml"])).not.toContain("Cheil Germany");
+  });
+});
+
+describe("local layout page breaks", () => {
+  it("moves a category to the next page when header and 3 positions do not fit, keeps totals with the last row", async () => {
+    const { paginate } = await import("../src");
+    // 10 rows of 10 pt per page (usable 100), title row 1 of 10 pt.
+    const h = () => 10;
+    const hints = { blocks: new Map([[8, 11]]), keepWithPrev: new Set([15]), forced: new Set<number>() };
+    const br = paginate(h, 20, 1, hints, 100);
+    expect(br[0]).toBe(7);
+    // Row 15 must not start a page.
+    expect(br).not.toContain(14);
+  });
+
+  it("writes manual row breaks for a long LV", async () => {
+    const { unzipSync, strFromU8 } = await import("fflate");
+    const lv = createLv({ meta: { lvName: "Lang", projectName: "P", lvNumber: "", awardType: "", client: "", author: "", remark: "", vobc: "" } });
+    for (let g = 0; g < 8; g++) {
+      const grp = createGroup(`Gruppe ${g + 1}`);
+      lv.nodes.push(grp);
+      for (let i = 0; i < 12; i++) grp.children.push(createPosition({ shortText: `Position ${i}`, quantity: "1", unit: "St", unitPrice: "10" }));
+    }
+    lv.settings.ozMask.levels = [{ name: "A", digits: 2, step: 1 }];
+    renumber(lv);
+    const files = unzipSync(await exportBudgetXlsx(createProject("P"), [lv], "local", { logo: null }));
+    const sheet = strFromU8(files["xl/worksheets/sheet2.xml"]);
+    expect(sheet).toMatch(/<rowBreaks count="\d+" manualBreakCount="\d+">/);
+  });
+});
+
+describe("logo size and legacy sidecar", () => {
+  it("reads PNG and JPEG sizes and fits the fixed box", async () => {
+    const { logoSize, logoBoxCm } = await import("../src");
+    const { CHEIL_LOGO_PNG } = await import("../src/assets/cheilLogo");
+    expect(logoSize(CHEIL_LOGO_PNG)).toEqual({ width: 1600, height: 499, type: "png" });
+    const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, 0, 50, 1, 0x2c, 3, 0, 0, 0, 0, 0, 0]);
+    expect(logoSize(jpg)).toEqual({ width: 300, height: 50, type: "jpeg" });
+    expect(logoBoxCm({ width: 300, height: 50 })).toEqual({ widthCm: 5, heightCm: 5 / 6 });
+    expect(logoBoxCm({ width: 100, height: 100 })).toEqual({ widthCm: 1.2, heightCm: 1.2 });
+  });
+
+  it("reads old _wonga sidecars", async () => {
+    const { legacySidecarNames, isSidecarName } = await import("../src");
+    expect(legacySidecarNames("/x/T_L.aslv")).toEqual(["/x/T_L.aslv_wonga"]);
+    expect(isSidecarName("/x/T_L.aslv_wonga")).toBe(true);
+    const sc = readSidecar('{"format":"wonga-sidecar","version":1,"kind":"lv","markup":"7"}');
+    expect(sc?.format).toBe("quote-sidecar");
+    expect(applySidecar(demoLv(), sc).quote!.markup).toBe("7");
   });
 });

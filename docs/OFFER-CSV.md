@@ -1,16 +1,16 @@
-# KI-Angebotsimport: wonga-offer-csv v1
+# KI-Angebotsimport: quote-offer-csv v1
 
-wonga liest Zulieferer-Angebote nicht mehr selbst aus PDFs. Eine fremde KI (ChatGPT, Copilot o.ä.) wandelt das PDF in eine CSV um. wonga liefert dafür den Prompt, liest die CSV und rechnet alles selbst nach.
+Quote liest Zulieferer-Angebote nicht mehr selbst aus PDFs. Eine fremde KI (ChatGPT, Copilot o.ä.) wandelt das PDF in eine CSV um. Quote liefert dafür den Prompt, liest die CSV und rechnet alles selbst nach.
 
 Ablauf:
-1. In wonga den Prompt kopieren (`buildOfferPrompt("de")` oder `"en"`).
-2. Prompt und PDF in die KI geben, den CSV-Codeblock zurück nach wonga kopieren.
-3. wonga liest die CSV (`parseOfferCsv`) und zeigt jede Abweichung einzeln (`issues`). Jede Abweichung lässt sich ignorieren oder die Zeile ausschließen (`excludedLines`).
+1. In Quote den Prompt kopieren (`buildOfferPrompt("de")` oder `"en"`).
+2. Prompt und PDF in die KI geben, den CSV-Codeblock zurück nach Quote kopieren.
+3. Quote liest die CSV (`parseOfferCsv`) und zeigt jede Abweichung einzeln (`issues`). Jede Abweichung lässt sich ignorieren oder die Zeile ausschließen (`excludedLines`).
 4. Übernahme in das LV (`addOfferCsvToLv`) oder als Bieterpreise (`bidderPricesFromOfferCsv`).
 
 ## Format
 
-Format "wonga-offer-csv v1"
+Format "quote-offer-csv v1"
 
 Zeichensatz UTF-8, Trennzeichen Semikolon (;), Dezimalpunkt (1234.50), keine Tausendertrennzeichen, keine Währungszeichen in Zahlenfeldern.
 Felder mit Semikolon, Anführungszeichen oder Zeilenumbruch stehen in doppelten Anführungszeichen; ein Anführungszeichen im Text wird verdoppelt ("").
@@ -30,7 +30,7 @@ Spalten:
 - note: Bemerkung, bei CHECK die Beschreibung der Abweichung
 
 Zeilentypen:
-- META: Angaben zum Angebot, je Zeile ein Schlüssel in oz und der Wert in short_text. Schlüssel: format (immer wonga-offer-csv v1), supplier (Lieferant), offer_no (Angebotsnummer), date (Datum JJJJ-MM-TT), currency (ISO-Code, z.B. EUR), net (Nettosumme), vat_rate (MwSt-Satz in Prozent), vat (MwSt-Betrag), gross (Bruttosumme).
+- META: Angaben zum Angebot, je Zeile ein Schlüssel in oz und der Wert in short_text. Schlüssel: format (immer quote-offer-csv v1), supplier (Lieferant), offer_no (Angebotsnummer), date (Datum JJJJ-MM-TT), currency (ISO-Code, z.B. EUR), net (Nettosumme), vat_rate (MwSt-Satz in Prozent), vat (MwSt-Betrag), gross (Bruttosumme).
 - GROUP: Beginn einer Kategorie bzw. eines Titels. Alle folgenden Positionen gehören dazu bis zur nächsten GROUP.
 - ITEM: Position mit Preis.
 - OPTIONAL: Optionale Position, Alternative oder Bedarfsposition. Preise dürfen leer sein. Zählt nie zur Summe.
@@ -40,7 +40,7 @@ Zeilentypen:
 
 Unbekannte oder nicht lesbare Werte bleiben leer.
 
-## Was wonga toleriert
+## Was Quote toleriert
 
 - Markdown-Codeblock (```csv) und Text vor der Kopfzeile
 - BOM, Windows-Zeilenenden
@@ -71,7 +71,7 @@ OPTIONAL-Zeilen zählen nie zur Summe. Toleranz für Rundung: 0,01.
 ````text
 Bitte überführe das beigefügte Zulieferer Angebot in unser Textformat.
 
-Format "wonga-offer-csv v1"
+Format "quote-offer-csv v1"
 
 Zeichensatz UTF-8, Trennzeichen Semikolon (;), Dezimalpunkt (1234.50), keine Tausendertrennzeichen, keine Währungszeichen in Zahlenfeldern.
 Felder mit Semikolon, Anführungszeichen oder Zeilenumbruch stehen in doppelten Anführungszeichen; ein Anführungszeichen im Text wird verdoppelt ("").
@@ -91,7 +91,7 @@ Spalten:
 - note: Bemerkung, bei CHECK die Beschreibung der Abweichung
 
 Zeilentypen:
-- META: Angaben zum Angebot, je Zeile ein Schlüssel in oz und der Wert in short_text. Schlüssel: format (immer wonga-offer-csv v1), supplier (Lieferant), offer_no (Angebotsnummer), date (Datum JJJJ-MM-TT), currency (ISO-Code, z.B. EUR), net (Nettosumme), vat_rate (MwSt-Satz in Prozent), vat (MwSt-Betrag), gross (Bruttosumme).
+- META: Angaben zum Angebot, je Zeile ein Schlüssel in oz und der Wert in short_text. Schlüssel: format (immer quote-offer-csv v1), supplier (Lieferant), offer_no (Angebotsnummer), date (Datum JJJJ-MM-TT), currency (ISO-Code, z.B. EUR), net (Nettosumme), vat_rate (MwSt-Satz in Prozent), vat (MwSt-Betrag), gross (Bruttosumme).
 - GROUP: Beginn einer Kategorie bzw. eines Titels. Alle folgenden Positionen gehören dazu bis zur nächsten GROUP.
 - ITEM: Position mit Preis.
 - OPTIONAL: Optionale Position, Alternative oder Bedarfsposition. Preise dürfen leer sein. Zählt nie zur Summe.
@@ -113,7 +113,7 @@ Regeln:
 Beispiel:
 ```csv
 type;oz;short_text;long_text;qty;unit;unit_price;total;note
-META;format;wonga-offer-csv v1;;;;;;
+META;format;quote-offer-csv v1;;;;;;
 META;supplier;Muster Messebau GmbH;;;;;;
 META;offer_no;A-2026-118;;;;;;
 META;date;2026-12-02;;;;;;
@@ -139,7 +139,7 @@ TOTAL;;Summe netto;;;;;3150.00;
 Bitte überführe das beigefügte Zulieferer Angebot in unser Textformat.
 (Please convert the attached supplier offer into our text format.)
 
-Format "wonga-offer-csv v1"
+Format "quote-offer-csv v1"
 
 UTF-8, semicolon (;) as separator, decimal point (1234.50), no thousands separators, no currency signs in number fields.
 Fields containing a semicolon, quote or line break are wrapped in double quotes; a quote inside text is doubled ("").
@@ -150,7 +150,7 @@ type;oz;short_text;long_text;qty;unit;unit_price;total;note
 Columns: type (row type), oz (item or category number as in the offer; for META the key), short_text (short description or category name; for META the value), long_text (full description verbatim), qty, unit (as in the offer), unit_price (net), total (net line total), note (remark; for CHECK the description of the deviation).
 
 Row types:
-- META: offer data, key in oz, value in short_text. Keys: format (always wonga-offer-csv v1), supplier, offer_no, date (YYYY-MM-DD), currency (ISO code), net, vat_rate (percent), vat, gross.
+- META: offer data, key in oz, value in short_text. Keys: format (always quote-offer-csv v1), supplier, offer_no, date (YYYY-MM-DD), currency (ISO code), net, vat_rate (percent), vat, gross.
 - GROUP: start of a category. All following items belong to it until the next GROUP.
 - ITEM: priced item.
 - OPTIONAL: optional, alternative or contingency item. Prices may be empty. Never part of any sum.
@@ -170,7 +170,7 @@ Rules:
 Example:
 ```csv
 type;oz;short_text;long_text;qty;unit;unit_price;total;note
-META;format;wonga-offer-csv v1;;;;;;
+META;format;quote-offer-csv v1;;;;;;
 META;supplier;Sample Exhibits Ltd;;;;;;
 META;currency;EUR;;;;;;
 META;net;1350.00;;;;;;

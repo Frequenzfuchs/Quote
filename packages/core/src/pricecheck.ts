@@ -241,7 +241,7 @@ export interface PriceCheckIssue {
 
 export interface PriceCheckOptions {
   threshold?: number;
-  /** Sums stated in the offer, checked against wonga's own calculation. */
+  /** Sums stated in the offer, checked against Quote's own calculation. */
   declared?: { net?: Dec; vat?: Dec; gross?: Dec };
 }
 
@@ -321,7 +321,7 @@ export function removeBidder(lv: Lv, bidderId: Id): boolean {
   const i = lv.bidders.findIndex((b) => b.id === bidderId);
   if (i < 0) return false;
   lv.bidders.splice(i, 1);
-  if (lv.wonga?.priceBasis?.type === "bidder" && lv.wonga.priceBasis.bidderId === bidderId) lv.wonga.priceBasis = { type: "cost" };
+  if (lv.quote?.priceBasis?.type === "bidder" && lv.quote.priceBasis.bidderId === bidderId) lv.quote.priceBasis = { type: "cost" };
   return true;
 }
 
@@ -390,7 +390,7 @@ export interface CsvMatchResult {
 const normText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /**
- * Prices of a bidder from an offer CSV (wonga-offer-csv v1). Matches by OZ first,
+ * Prices of a bidder from an offer CSV (quote-offer-csv v1). Matches by OZ first,
  * then by identical short text. Excluded lines and lines without price are skipped.
  */
 export function bidderPricesFromOfferCsv(lv: Lv, csv: OfferCsvResult, opts: { excludedLines?: number[] } = {}): CsvMatchResult {

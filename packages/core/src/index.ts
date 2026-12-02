@@ -20,3 +20,6 @@ export * from "./import/offer";
 export * from "./import/offerCsv";
 export * from "./pricecheck";
 export * from "./log";
+export * from "./naming";
+export * from "./logo";
+export { addHeaderImage, type HeaderImage } from "./xlsxHeaderImage";

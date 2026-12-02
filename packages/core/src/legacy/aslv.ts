@@ -2,8 +2,8 @@
  * AVAPLAN 2017 LV format (.aslv): zlib-compressed UTF-8 XML (with BOM),
  * root <AVAPLANStudio T="LV">. See docs/AVAPLAN-FORMAT.md.
  *
- * Reading maps the known parameters into the Wonga model and keeps every
- * original element. Writing starts from those elements, so data that Wonga
+ * Reading maps the known parameters into the Quote model and keeps every
+ * original element. Writing starts from those elements, so data that Quote
  * does not understand yet (contract, billing, payments, unknown parameters)
  * survives a save unchanged.
  */
@@ -39,6 +39,16 @@ const CURRENCY_BY_SYMBOL: Record<string, { code: string; decimals: number }> = {
   CHF: { code: "CHF", decimals: 2 },
   "£": { code: "GBP", decimals: 2 },
 };
+
+const SYMBOL_BY_CODE: Record<string, string> = { EUR: "€", USD: "$", KRW: "₩", GBP: "£", CHF: "CHF" };
+
+/** Currency from an AVAPLAN symbol or an ISO code: "€" or "EUR" -> { code: "EUR", symbol: "€", decimals: 2 }. */
+export function avaCurrency(symbolOrCode: string): { code: string; symbol: string; decimals: number } {
+  const v = (symbolOrCode || "€").trim();
+  const symbol = SYMBOL_BY_CODE[v.toUpperCase()] ?? v;
+  const known = CURRENCY_BY_SYMBOL[symbol];
+  return { code: known?.code ?? v.toUpperCase(), symbol, decimals: known?.decimals ?? 2 };
+}
 
 /* =================================================================== read */
 
@@ -191,7 +201,7 @@ function readAslvInner(data: string | Uint8Array): Lv {
 
 /** Problems that prevent a faithful AVAPLAN file. Shown to the user before saving. */
 /**
- * Features the .aslv format (AVAPLAN 2017) cannot store yet. Wonga files must
+ * Features the .aslv format (AVAPLAN 2017) cannot store yet. Quote files must
  * stay fully compatible, so the UI greys these out. Set one to true once the
  * writer supports it, and the UI offers it again.
  */
@@ -264,12 +274,21 @@ export function aslvCompatIssues(lv: Lv): string[] {
   return [...issues];
 }
 
+/** Creation date AVAPLAN 2017 writes for the built-in bidder "Kostenansatz LV". */
+const KOSTENANSATZ_CREATED = "2007-03-27T18:01:45";
+
+/**
+ * Empty LV in the exact structure AVAPLAN 2017 writes (taken from a real file):
+ * element order, attributes and the order of the LV parameters. The writer then
+ * only replaces values, so the parameters keep this order.
+ */
 function templateDoc(): XDoc {
   const now = avaNow();
+  const d = (): [string, string][] => [["CreateDate", now], ["ChangeDate", now]];
   const P = (n: string, v: string) => el("Parameter", [["Name", n], ["Value", v]]);
-  const order = (id: string) => el("Order", [["CreateDate", now], ["ChangeDate", now], ["OrderID", id], ["Mirrored", "true"]], [el("ParameterList")]);
-  const hold = (type: string, text: string) => el("Hold", [["CreateDate", now], ["ChangeDate", now]], [el("ParameterList", [], [P("HoldType", type), P("Text1", text)])]);
-  const lvX = el("LV", [["CreateDate", now], ["ChangeDate", now], ["ID", "1"], ["APS-Version", "6.6.4.2443"], ["Data-Version", ""]], [
+  const order = (id: string) => el("Order", [...d(), ["OrderID", id], ["Mirrored", "true"]], [el("ParameterList")]);
+  const hold = (type: string, text: string) => el("Hold", d(), [el("ParameterList", [], [P("Text1", text), P("HoldType", type), P("HoldBrutto", "True")])]);
+  const lvX = el("LV", [...d(), ["ID", "1"], ["APS-Version", "6.6.4.2443"], ["Data-Version", ""]], [
     el("GRGen", [["ID", "0"]]),
     el("ABEGen", [["ID", "0"]]),
     el("TEGen", [["ID", "0"]]),
@@ -280,21 +299,35 @@ function templateDoc(): XDoc {
       el("OZP", [["Name", ""], ["Count", "4"], ["Step", "10"], ["Enabled", "true"]]),
     ]),
     el("BieterList", [], [
-      el("Bieter", [["CreateDate", now], ["ChangeDate", now], ["BieterID", "0"], ["Mirrored", "false"]], [
+      el("Bieter", [["CreateDate", KOSTENANSATZ_CREATED], ["ChangeDate", now], ["BieterID", "0"], ["Mirrored", "false"]], [
         el("ParameterList", [], [P("Name", "Kostenansatz LV")]),
-        el("CTR", [["CreateDate", now], ["ChangeDate", now]], [el("ParameterList"), el("Address", [["CreateDate", now], ["ChangeDate", now]], [el("ParameterList", [], [P("Name1", "Kostenansatz LV")])])]),
+        el("CTR", d(), [el("ParameterList"), el("Address", d(), [el("ParameterList", [], [P("Name1", "Kostenansatz LV")])])]),
       ]),
     ]),
-    el("ParameterList", [], [P("MELinked", ""), P("Bookmark", "0"), P("LVOrderBidderID", "-1"), P("KGRTyp", "din276-08")]),
+    el("ParameterList", [], [
+      P("MELinked", ""),
+      P("Bookmark", "0"),
+      P("LVWaehrung", "€"),
+      P("LVMwSt", "19"),
+      P("Text1", ""),
+      P("LVNr", "0000"),
+      P("LVPrBez", ""),
+      P("LVAGAdr", ""),
+      P("LVErsteller", ""),
+      P("LVPrName", ""),
+      P("LVOrderBidderID", "-1"),
+      P("KGRTyp", "din276-08"),
+    ]),
     el("ItemList"),
-    el("Billing", [["CreateDate", now], ["ChangeDate", now]], [el("BillList")]),
-    el("Ordering", [["CreateDate", now], ["ChangeDate", now]], [el("OrderList", [], [order("0"), order("2147483647")])]),
-    el("Contract", [["CreateDate", now], ["ChangeDate", now]], [
+    el("Billing", d(), [el("BillList")]),
+    el("Ordering", d(), [el("OrderList", [], [order("0"), order("2147483647")])]),
+    el("Contract", d(), [
       el("ParameterList"),
+      el("CTR", d(), [el("ParameterList"), el("Address", d(), [el("ParameterList")])]),
       el("HoldList", [], [hold("htCO", "Vertragserfüllung (Sicherheit)"), hold("htWY", "Gewährleistung (Mängelansprüche)")]),
     ]),
-    el("Paying", [["CreateDate", now], ["ChangeDate", now]], [el("PayList")]),
-    el("Summary", [["CreateDate", now], ["ChangeDate", now]], [el("ParameterList")]),
+    el("Paying", d(), [el("PayList")]),
+    el("Summary", d(), [el("ParameterList")]),
   ]);
   return { prolog: '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\r\n', root: el("AVAPLANStudio", [["V", "V1.0"], ["T", "LV"]], [lvX]), epilog: "\r\n" };
 }
@@ -487,7 +520,7 @@ export function writeAslvXml(lv: Lv): string {
     const addr = child(child(bx, "CTR"), "Address");
     if (addr && (!prev || params(addr).get("Name1") === prevName) && params(addr).get("Name1") !== b.name) lvChanged = setParam(addr, "Name1", b.name) || lvChanged;
   }
-  // Remove bidders that were deleted in Wonga.
+  // Remove bidders that were deleted in Quote.
   const keep = new Set(["0", ...lv.bidders.map((b) => b.legacyId!)]);
   const before = lvBl.c.length;
   lvBl.c = lvBl.c.filter((b) => keep.has(attr(b, "BieterID") ?? ""));
@@ -542,7 +575,7 @@ export function writeAslvXml(lv: Lv): string {
         const oldEv = xp.get("EV");
         if (contingent) sp("EV", oldEv && oldEv !== "0" ? oldEv : "1");
         else if (oldEv !== undefined) sp("EV", "0");
-        // KGR (DIN 276) is not part of the wonga model; the legacy element keeps it unchanged.
+        // KGR (DIN 276) is not part of the Quote model; the legacy element keeps it unchanged.
         const qty = D(n.quantity);
         const amount = round(qty.mul(D(n.unitPrice)), cur);
         changed = setBieter(x, "0", [["ME", avaNum(n.quantity)], ["EP", avaNum(n.unitPrice)], ["GBoA", avaNum(amount.toString())], ["GB", avaNum((t?.net ?? amount).toString())]]) || changed;

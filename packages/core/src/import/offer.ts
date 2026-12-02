@@ -448,7 +448,7 @@ export interface OfferToLvOptions {
 export interface OfferNodes {
   /** Groups only: AVAPLAN does not allow positions on the top level. */
   nodes: GroupNode[];
-  /** ImportOrigin per new position id (store in lv.wonga.origins). */
+  /** ImportOrigin per new position id (store in lv.quote.origins). */
   origins: Record<Id, ImportOrigin>;
   offer: OfferRef;
 }
@@ -501,7 +501,7 @@ export function offerToLvNodes(result: OfferParseResult, opts: OfferToLvOptions 
 
 /**
  * Adds a parsed offer to an LV: as new top-level group, or inside group parentId.
- * Registers origins and the offer in lv.wonga (sidecar) and renumbers the LV.
+ * Registers origins and the offer in lv.quote (sidecar) and renumbers the LV.
  * Returns the new group.
  */
 export function addOfferToLv(lv: Lv, result: OfferParseResult, opts: OfferToLvOptions & { parentId?: Id } = {}): GroupNode {
@@ -522,9 +522,9 @@ export function addOfferToLv(lv: Lv, result: OfferParseResult, opts: OfferToLvOp
   // Number only the new group and its content; existing OZs stay as they are.
   if (levels > 0) for (const g of built.nodes) g.oz = suggestOz(lv, parent, "group", depth);
   siblings.push(...built.nodes);
-  lv.wonga ??= emptyLvExtras();
-  Object.assign(lv.wonga.origins, built.origins);
-  lv.wonga.offers.push(built.offer);
+  lv.quote ??= emptyLvExtras();
+  Object.assign(lv.quote.origins, built.origins);
+  lv.quote.offers.push(built.offer);
   if (levels > 0) for (const g of built.nodes) renumber(lv, { scopeId: g.id });
   return built.nodes[0];
 }

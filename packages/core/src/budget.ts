@@ -3,7 +3,8 @@
  *
  * Two layouts, modelled on the team's templates:
  * - "international": maximum readability in Excel (Paris Studio budget).
- *   Overview with all items and an exchange rate cell, one detail sheet per section.
+ *   Overview with one row per LV, an exchange rate cell, total and "Not included";
+ *   one detail sheet per LV with its groups and positions.
  * - "local": A4 portrait for printing, like a craftsman's offer (SEUK BEC SOW 4).
  *   Overview with one line per LV, one sheet per LV, optional "Gate" sheet.
  *
@@ -19,7 +20,9 @@ import type { Currency, Dec, GroupNode, Lv, LvNode, PositionNode, PriceBasis } f
 import { computeClientPrices, type ClientPrices } from "./pricing";
 import type { ForeignCurrency } from "./sidecar";
 import { htmlToPlain } from "./text";
-import { CHEIL_LOGO_PNG, CHEIL_LOGO_SIZE } from "./assets/cheilLogo";
+import { CHEIL_LOGO_PNG } from "./assets/cheilLogo";
+import { logoBoxCm, logoSize } from "./logo";
+import { addHeaderImage } from "./xlsxHeaderImage";
 import { errorInfo, log } from "./log";
 
 export type BudgetLayout = "international" | "local";
@@ -38,13 +41,13 @@ export interface BudgetExportOptions {
   /** VAT in percent for the local layout; default project VAT. */
   vatRate?: Dec;
   notIncluded?: string[];
-  /** Project default markup; default project.wonga.markup. */
+  /** Project default markup; default project.quote.markup. */
   defaultMarkup?: Dec;
   /** Purchase price basis for all LVs; default per LV from its sidecar. */
   basis?: PriceBasis;
   /** Local layout: add the "Gate" sheet. Default true. */
   includeGate?: boolean;
-  /** International layout: one section per LV or per top-level group. Default "lv" for several LVs, else "group". */
+  /** International layout: one overview row and detail sheet per LV ("lv", default) or per top-level group ("group"). */
   sections?: "lv" | "group";
   /** Local layout: page break before every top-level group. Default false. */
   pageBreakPerGroup?: boolean;
@@ -53,7 +56,11 @@ export interface BudgetExportOptions {
    * Local layout default: DEFAULT_COMPANY_FOOTER. null or "" switches it off.
    */
   footer?: string | null;
-  /** Logo top right on the overview and every LV sheet (local layout). Default CHEIL_LOGO_PNG, null = no logo. */
+  /**
+   * Logo (PNG or JPEG) in the page header, top right on every printed page of the
+   * overview and every LV sheet (local layout). Fixed size, see LOGO_BOX.
+   * Default CHEIL_LOGO_PNG, null = no logo.
+   */
   logo?: Uint8Array | null;
 }
 
@@ -103,7 +110,7 @@ function ref(sheet: string): string {
 function sheetNamer() {
   const used = new Set<string>();
   return (raw: string): string => {
-    const base = (raw.replace(/[\[\]:*?/\\]/g, " ").replace(/\s+/g, " ").trim() || "Sheet").slice(0, 31).trim();
+    const base = (raw.replace(/[\[\]:*?/\\]/g, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "") || "Sheet").slice(0, 31).trim();
     let name = base;
     for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base.slice(0, 31 - String(i).length - 1)} ${i}`;
     used.add(name.toLowerCase());
@@ -220,10 +227,10 @@ export async function exportBudgetXlsx(project: Project, lvs: Lv[], layout: Budg
 }
 
 async function exportBudgetXlsxInner(project: Project, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions): Promise<Uint8Array> {
-  const pb = project.wonga?.budget ?? {};
+  const pb = project.quote?.budget ?? {};
   const lang: BudgetLanguage = opts.language ?? pb.language ?? "en";
   const cur = opts.currency ?? lvs[0]?.settings.currency ?? { code: "EUR", symbol: "€", decimals: 2 };
-  const defaultMarkup = opts.defaultMarkup ?? project.wonga?.markup;
+  const defaultMarkup = opts.defaultMarkup ?? project.quote?.markup;
   const prices = lvs.map((lv) => computeClientPrices(lv, { basis: opts.basis, defaultMarkup, unitPriceDecimals: cur.decimals }));
   const ctx: Ctx = {
     project,
@@ -240,90 +247,149 @@ async function exportBudgetXlsxInner(project: Project, lvs: Lv[], layout: Budget
     opts: {
       ...opts,
       foreignCurrency: opts.foreignCurrency ?? pb.foreignCurrency,
-      notIncluded: opts.notIncluded ?? pb.notIncluded ?? lvs.flatMap((l) => l.wonga?.budget.notIncluded ?? []),
+      notIncluded: opts.notIncluded ?? pb.notIncluded ?? lvs.flatMap((l) => l.quote?.budget.notIncluded ?? []),
       footer: opts.footer !== undefined ? opts.footer : pb.footer,
     },
   };
   const wb = new ExcelJS.Workbook();
-  wb.creator = "wonga";
+  wb.creator = "Quote";
   wb.created = ctx.date;
   if (layout === "local") buildLocal(wb, ctx);
   else buildInternational(wb, ctx);
-  const buf = await wb.xlsx.writeBuffer();
-  return new Uint8Array(buf as ArrayBuffer);
+  const buf = new Uint8Array((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+  if (layout !== "local") return buf;
+  // Logo in the page header of the overview and every LV sheet, so it prints on every page.
+  const logo = ctx.opts.logo === undefined ? CHEIL_LOGO_PNG : ctx.opts.logo;
+  const size = logo && logo.length ? logoSize(logo) : null;
+  if (!logo || !size) {
+    if (logo && logo.length) log.warn("budget", "Logo ist kein PNG oder JPEG und wird weggelassen", { bytes: logo.length });
+    return buf;
+  }
+  const box = logoBoxCm(size);
+  const cmToPt = 72 / 2.54;
+  const sheetNumbers = Array.from({ length: lvs.length + 1 }, (_, i) => i + 1);
+  return addHeaderImage(buf, sheetNumbers, { bytes: logo, type: size.type, widthPt: box.widthCm * cmToPt, heightPt: box.heightCm * cmToPt });
 }
 
 /* ================================================================== local */
 
-const LOCAL_WIDTHS = [4.5, 3.4, 10.5, 8.9, 10.6, 4.9, 6.3, 6.5, 4.6, 9.5, 15.4];
+/** Column widths in characters; total about 480 pt, below the printable width of 523 pt, so the scale stays 100 %. */
+const LOCAL_WIDTHS = [4.5, 3.4, 10.4, 8.8, 10.4, 4.8, 6.3, 6.5, 4.6, 9.5, 15.3];
 const GREY = "FF7F7F7F";
+/** Thin lines under position rows. */
+const LINE_GREY = "FF808080";
 const AN = "Arial Narrow";
+const thinGrey: Partial<ExcelJS.Border> = { style: "thin", color: { argb: LINE_GREY } };
 
-function localPage(ws: Ws, ctx: Ctx, lastRow: number, titleRow?: number): void {
+/**
+ * A4 portrait page of the local layout in points. Printed at 100 % (no fit to
+ * width): the column widths fit the printable width, so the row heights below
+ * are the real heights on paper.
+ */
+export const LOCAL_PAGE = {
+  heightPt: 841.9,
+  /** Margins in inches as Excel stores them. Top leaves room for the header logo, bottom for 4 footer lines. */
+  margins: { left: 0.5, right: 0.5, top: 1.0, bottom: 1.0, header: 0.3, footer: 0.3 },
+  /** Reserve for rounding and renderer differences. */
+  safety: 0.97,
+  defaultRowPt: 12,
+  /** A category starts on a new page unless its header and this many positions fit. */
+  minRowsAfterHeader: 3,
+};
+
+/** Usable height for rows on one page in points. */
+export function localUsableHeight(): number {
+  const m = LOCAL_PAGE.margins;
+  return (LOCAL_PAGE.heightPt - (m.top + m.bottom) * 72) * LOCAL_PAGE.safety;
+}
+
+/** Layout hints collected while a sheet is written, used for the page breaks. */
+interface PageHints {
+  /** Rows that must stay on one page: start row -> end row. */
+  blocks: Map<number, number>;
+  /** Rows that must not start a page (they stay with the row above). */
+  keepWithPrev: Set<number>;
+  /** Forced break before these rows. */
+  forced: Set<number>;
+}
+
+const newHints = (): PageHints => ({ blocks: new Map(), keepWithPrev: new Set(), forced: new Set() });
+
+/**
+ * Computes manual page breaks: returns the rows after which a page ends.
+ * Rows are filled until the page is full; a keep block that does not fit on the
+ * rest of the page moves to the next page; keep-with-previous rows pull the row
+ * above along. The repeated title row is counted on every page after the first.
+ */
+export function paginate(heights: (r: number) => number, lastRow: number, titleRow: number | undefined, hints: PageHints, usable = localUsableHeight()): number[] {
+  const breaks: number[] = [];
+  const title = titleRow ? heights(titleRow) : 0;
+  let pageStart = 1;
+  let used = 0;
+  const sum = (a: number, b: number) => {
+    let x = 0;
+    for (let i = a; i <= b; i++) x += heights(i);
+    return x;
+  };
+  const breakBefore = (b: number, r: number) => {
+    breaks.push(b - 1);
+    pageStart = b;
+    used = (titleRow && b > titleRow ? title : 0) + sum(b, r - 1);
+  };
+  for (let r = 1; r <= lastRow; r++) {
+    const h = heights(r);
+    if (r > pageStart && hints.forced.has(r)) breakBefore(r, r);
+    const end = hints.blocks.get(r);
+    if (end !== undefined && r > pageStart) {
+      const bh = sum(r, end);
+      if (used + bh > usable && bh <= usable - title) breakBefore(r, r);
+    }
+    if (used + h > usable && r > pageStart) {
+      let b = r;
+      while (hints.keepWithPrev.has(b) && b - 1 > pageStart) b--;
+      // Do not split a keep block that started on this page: move the whole block.
+      for (const [s, e] of hints.blocks) if (s > pageStart && s < b && b <= e) b = s;
+      breakBefore(b, r);
+    }
+    used += h;
+  }
+  return breaks;
+}
+
+function localPage(ws: Ws, ctx: Ctx, lastRow: number, titleRow?: number, hints: PageHints = newHints()): void {
   LOCAL_WIDTHS.forEach((w, i) => (ws.getColumn(i + 1).width = w));
   ws.views = [{ showGridLines: false }];
+  for (let r = 1; r <= lastRow; r++) if (!ws.getRow(r).height) ws.getRow(r).height = LOCAL_PAGE.defaultRowPt;
+  ws.properties.defaultRowHeight = LOCAL_PAGE.defaultRowPt;
   ws.pageSetup = {
     paperSize: 9,
     orientation: "portrait",
-    fitToPage: true,
-    fitToWidth: 1,
-    fitToHeight: 0,
+    fitToPage: false,
+    scale: 100,
     printArea: `A1:K${lastRow}`,
     ...(titleRow ? { printTitlesRow: `${titleRow}:${titleRow}` } : {}),
-    margins: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+    margins: { ...LOCAL_PAGE.margins },
   };
   const company = ctx.opts.footer === undefined ? DEFAULT_COMPANY_FOOTER : ctx.opts.footer;
   ws.headerFooter = { oddFooter: buildExcelFooter(company, ctx.t.page, { font: AN, size: 6, pageSize: 8 }) };
-  // Room for the four footer lines.
-  ws.pageSetup.margins = { left: 0.7, right: 0.7, top: 0.75, bottom: 1.0, header: 0.3, footer: 0.3 };
+  const heights = (r: number) => ws.getRow(r).height || LOCAL_PAGE.defaultRowPt;
+  for (const b of paginate(heights, lastRow, titleRow, hints)) ws.getRow(b).addPageBreak();
 }
 
-/** Column width (characters) to pixels as Excel does it for the default font. */
-const colPx = (w: number) => Math.floor(w * 7 + 5);
-
-const logoIds = new WeakMap<ExcelJS.Workbook, number>();
-
-/** Places the logo top right (row 2), about 1.2 cm high, keeping the aspect ratio. */
-function addLogo(wb: ExcelJS.Workbook, ws: Ws, ctx: Ctx): void {
-  const png = ctx.opts.logo === undefined ? CHEIL_LOGO_PNG : ctx.opts.logo;
-  if (!png || !png.length) return;
-  const size = ctx.opts.logo ? pngSize(png) ?? CHEIL_LOGO_SIZE : CHEIL_LOGO_SIZE;
-  const h = 45; // 1.2 cm at 96 dpi
-  const w = Math.round((h * size.width) / size.height);
-  const px = LOCAL_WIDTHS.map(colPx);
-  let x = px.reduce((a, b) => a + b, 0) - w;
-  let col = 0;
-  while (col < px.length - 1 && x >= px[col]) x -= px[col++];
-  let id = logoIds.get(wb);
-  if (id === undefined) {
-    id = wb.addImage({ buffer: png as unknown as ExcelJS.Buffer, extension: "png" });
-    logoIds.set(wb, id);
-  }
-  // Row 2 is 50 pt = 67 px high; centre the logo vertically.
-  ws.addImage(id, { tl: { col: col + x / px[col], row: 1 + (67 - h) / 2 / 67 } as ExcelJS.Anchor, ext: { width: w, height: h }, editAs: "oneCell" });
-}
-
-function pngSize(png: Uint8Array): { width: number; height: number } | null {
-  if (png.length < 24 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return null;
-  const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);
-  return { width: dv.getUint32(16), height: dv.getUint32(20) };
-}
-
-/** Rows 2 to 9 of every local sheet. Returns nothing; table header follows in row 11. */
+/** Rows 2 to 9 of every local sheet. The table header follows in row 11. The logo sits in the page header. */
 function localHead(ws: Ws, ctx: Ctx, line7: string, line8: string, line9?: string): void {
-  addLogo(ws.workbook, ws, ctx);
   ws.mergeCells("A2:D2");
   style(ws.getCell("A2"), { font: { name: AN, size: 18 }, align: { horizontal: "left", vertical: "middle" } });
   ws.getCell("A2").value = ctx.t.estimate;
-  ws.getRow(2).height = 50;
+  ws.getRow(2).height = 36;
   ws.mergeCells("A3:F3");
   ws.getCell("A3").value = `${ctx.t.project}: ${ctx.projectName}\n${ctx.t.creator}: ${ctx.creator}`;
   style(ws.getCell("A3"), { font: { name: AN, size: 7 }, align: { wrapText: true, vertical: "top" } });
-  ws.getRow(3).height = 40;
+  ws.getRow(3).height = 24;
   ws.mergeCells("A5:E5");
-  ws.getCell("A5").value = ctx.client;
+  ws.getCell("A5").value = ctx.client.split(/\r?\n/)[0];
   style(ws.getCell("A5"), { font: { name: AN, size: 12 }, align: { horizontal: "left", vertical: "middle" } });
-  ws.getRow(5).height = 40;
+  ws.getRow(5).height = 30;
   ws.getCell("A7").value = line7;
   style(ws.getCell("A7"), { font: { name: AN, size: 9, bold: true } });
   ws.getCell("A8").value = line8;
@@ -349,6 +415,7 @@ function localTableHeader(ws: Ws, ctx: Ctx, r: number, full: boolean): void {
   }
   ws.getCell(`K${r}`).value = ctx.t.totalPrice;
   style(ws.getCell(`K${r}`), { ...h, align: { horizontal: "right" } });
+  ws.getRow(r).height = 14;
 }
 
 interface LvSheetResult {
@@ -360,16 +427,21 @@ interface LvSheetResult {
   groups: { title: string; value: Decimal }[];
 }
 
+/** Characters per line of the description cell (C:G, Arial Narrow 8 pt) and height per line in points. */
+const DESC_CHARS = 50;
+const LINE_PT = 10.5;
+
 function buildLocalLvSheet(wb: ExcelJS.Workbook, ctx: Ctx, lv: Lv, prices: ClientPrices, name: string): LvSheetResult {
   const ws = wb.addWorksheet(name);
   const { t, money } = ctx;
+  const hints = newHints();
   localHead(ws, ctx, `${t.project}: ${lv.meta.projectName || ctx.projectName}`, lv.meta.lvName, `${t.date} : ${formatDate(ctx.date)}`);
   localTableHeader(ws, ctx, 11, true);
   let r = 13;
   let hasOptional = false;
   const groupsOut: { title: string; value: Decimal }[] = [];
 
-  const position = (p: PositionNode): { cell: string; value: Decimal } | null => {
+  const position = (p: PositionNode, posRows: number[]): { cell: string; value: Decimal } | null => {
     const cp = prices.positions.get(p.id)!;
     const f8 = { name: AN, size: 8 };
     ws.mergeCells(`A${r}:B${r}`);
@@ -392,38 +464,44 @@ function buildLocalLvSheet(wb: ExcelJS.Workbook, ctx: Ctx, lv: Lv, prices: Clien
     for (const col of "ABCDEFGHIJK") {
       const c = ws.getCell(`${col}${r}`);
       if (col !== "K" || !cp.optional) style(c, { font: f8 });
-      c.border = { bottom: thin };
+      c.border = { bottom: thinGrey };
       if ("HIJK".includes(col)) c.alignment = { horizontal: "right", vertical: "top" };
       if (col === "J" || (col === "K" && !cp.optional)) c.numFmt = money;
     }
     ws.getCell(`A${r}`).alignment = { horizontal: "left", vertical: "top" };
     ws.getCell(`C${r}`).alignment = { horizontal: "left", vertical: "top", wrapText: true };
     ws.getCell(`H${r}`).numFmt = "#,##0.###";
-    ws.getRow(r).height = Math.max(13.6, lines(p.shortText, 55) * 11);
+    ws.getRow(r).height = Math.max(13.5, lines(p.shortText, DESC_CHARS) * LINE_PT + 3);
+    posRows.push(r);
     r++;
     return out;
   };
 
-  const group = (g: GroupNode, depth: number, first: boolean): { cell: string; value: Decimal } => {
+  const group = (g: GroupNode, depth: number, first: boolean, posRows: number[]): { cell: string; value: Decimal } => {
     const top = depth === 0;
     if (top && !first) {
-      if (ctx.opts.pageBreakPerGroup) ws.getRow(r - 1).addPageBreak();
-      else {
-        r++;
-        localTableHeader(ws, ctx, r, true);
-        r += 2;
-      }
+      if (ctx.opts.pageBreakPerGroup) hints.forced.add(r);
+      else r++;
     }
+    const headRow = r;
     const font: Partial<ExcelJS.Font> = top ? { name: AN, size: 10, bold: true } : { name: AN, size: 8, color: { argb: GREY } };
     ws.mergeCells(`A${r}:B${r}`);
     ws.mergeCells(`C${r}:J${r}`);
     ws.getCell(`A${r}`).value = g.oz;
     ws.getCell(`C${r}`).value = g.title;
-    style(ws.getCell(`A${r}`), { font, align: { horizontal: "left" } });
-    style(ws.getCell(`C${r}`), { font });
+    style(ws.getCell(`A${r}`), { font, align: { horizontal: "left", vertical: "bottom" } });
+    style(ws.getCell(`C${r}`), { font, align: { vertical: "bottom" } });
+    ws.getRow(r).height = top ? 16 : 13;
     r++;
-    const parts = children(g.children, depth + 1);
-    if (top) r++;
+    const own: number[] = [];
+    const parts = children(g.children, depth + 1, own);
+    posRows.push(...own);
+    if (top) {
+      hints.keepWithPrev.add(r);
+      r++;
+    }
+    const ttlRow = r;
+    hints.keepWithPrev.add(ttlRow);
     ws.mergeCells(`A${r}:J${r}`);
     ws.getCell(`A${r}`).value = top ? `${g.title} ${t.ttl}` : g.title;
     style(ws.getCell(`A${r}`), { font, align: { horizontal: "right" } });
@@ -431,43 +509,53 @@ function buildLocalLvSheet(wb: ExcelJS.Workbook, ctx: Ctx, lv: Lv, prices: Clien
     const k = ws.getCell(`K${r}`);
     setF(k, sumOf(parts.map((x) => x.cell)), num(value));
     style(k, { font, numFmt: money, align: { horizontal: "right" } });
+    ws.getRow(r).height = top ? 15 : 12;
     const cell = `K${r}`;
+    // Category header plus at least 3 positions (or the whole category) on one page.
+    hints.blocks.set(headRow, own.length >= LOCAL_PAGE.minRowsAfterHeader ? own[LOCAL_PAGE.minRowsAfterHeader - 1] : ttlRow);
     r += top ? 2 : 1;
     if (top) groupsOut.push({ title: g.title, value });
     return { cell, value };
   };
 
-  const children = (nodes: LvNode[], depth: number): { cell: string; value: Decimal }[] => {
+  const children = (nodes: LvNode[], depth: number, posRows: number[]): { cell: string; value: Decimal }[] => {
     const out: { cell: string; value: Decimal }[] = [];
     let firstGroup = true;
     for (const n of nodes) {
       if (n.type === "group") {
-        out.push(group(n, depth, depth === 0 ? firstGroup : true));
+        out.push(group(n, depth, depth === 0 ? firstGroup : true, posRows));
         firstGroup = false;
       } else if (n.type === "position") {
-        const x = position(n);
+        const x = position(n, posRows);
         if (x) out.push(x);
       }
     }
     return out;
   };
 
-  const tops = children(lv.nodes, 0);
+  const tops = children(lv.nodes, 0, []);
+  // The grand total stays with the last category total (rows: TTL, blank, blank, grand total).
+  hints.keepWithPrev.add(r - 1);
+  hints.keepWithPrev.add(r);
   r++;
+  hints.keepWithPrev.add(r);
   ws.mergeCells(`A${r}:J${r}`);
   ws.getCell(`A${r}`).value = `${lv.meta.lvName} ${t.grandTotal}`;
   style(ws.getCell(`A${r}`), { font: { name: AN, size: 12, bold: true }, align: { horizontal: "right" } });
   const grand = tops.reduce((s, x) => s.plus(x.value), new Decimal(0));
   setF(ws.getCell(`K${r}`), sumOf(tops.map((x) => x.cell)), num(grand));
   style(ws.getCell(`K${r}`), { font: { name: AN, size: 12, bold: true }, numFmt: money, border: { top: thin, bottom: { style: "double" } } });
+  ws.getRow(r).height = 18;
   const grandCell = `K${r}`;
   if (hasOptional) {
     r += 2;
+    hints.keepWithPrev.add(r - 1);
+    hints.keepWithPrev.add(r);
     ws.mergeCells(`A${r}:K${r}`);
     ws.getCell(`A${r}`).value = t.optionalNote;
     style(ws.getCell(`A${r}`), { font: { name: AN, size: 8, italic: true, color: { argb: GREY } } });
   }
-  localPage(ws, ctx, r, 11);
+  localPage(ws, ctx, r, 11, hints);
   return { name, grandCell, grand, groups: groupsOut };
 }
 
@@ -489,10 +577,11 @@ function buildLocal(wb: ExcelJS.Workbook, ctx: Ctx): void {
     ov.getCell(`A${r}`).value = String(i + 1).padStart(2, "0");
     ov.getCell(`C${r}`).value = ctx.lvs[i].meta.lvName;
     const bold12 = { name: AN, size: 12, bold: true };
-    style(ov.getCell(`A${r}`), { font: bold12, align: { horizontal: "left" }, border: { bottom: thin } });
-    style(ov.getCell(`C${r}`), { font: bold12, border: { bottom: thin } });
+    style(ov.getCell(`A${r}`), { font: bold12, align: { horizontal: "left" }, border: { bottom: thinGrey } });
+    style(ov.getCell(`C${r}`), { font: bold12, border: { bottom: thinGrey } });
     setF(ov.getCell(`K${r}`), `${ref(s.name)}${s.grandCell}`, num(s.grand));
-    style(ov.getCell(`K${r}`), { font: { name: AN, size: 10, bold: true }, numFmt: money, border: { bottom: thin } });
+    style(ov.getCell(`K${r}`), { font: { name: AN, size: 10, bold: true }, numFmt: money, border: { bottom: thinGrey } });
+    ov.getRow(r).height = 18;
     cells.push(`K${r}`);
     r += 2;
   });
@@ -500,6 +589,8 @@ function buildLocal(wb: ExcelJS.Workbook, ctx: Ctx): void {
   const net = sheets.reduce((s, x) => s.plus(x.grand), new Decimal(0));
   const vatRate = D(ctx.opts.vatRate ?? ctx.project.vatRate ?? ctx.lvs[0]?.settings.vatRate ?? "19");
   const vat = net.mul(vatRate).div(100).toDecimalPlaces(ctx.cur.decimals);
+  const hints = newHints();
+  hints.blocks.set(r, r + 2);
   const totalRow = (label: string, formula: string, value: Decimal) => {
     ov.mergeCells(`H${r}:J${r}`);
     ov.getCell(`H${r}`).value = label;
@@ -507,13 +598,14 @@ function buildLocal(wb: ExcelJS.Workbook, ctx: Ctx): void {
     style(ov.getCell(`H${r}`), { font: b, border: { bottom: thin } });
     setF(ov.getCell(`K${r}`), formula, num(value));
     style(ov.getCell(`K${r}`), { font: b, numFmt: money, border: { bottom: thin } });
+    ov.getRow(r).height = 15;
     r++;
   };
   const netRow = r;
   totalRow(t.ttlNet, sumOf(cells), net);
   totalRow(`${t.vat} (${vatRate.toString()}%)`, `ROUND(K${netRow}*${vatRate.toString()}/100,${ctx.cur.decimals})`, vat);
   totalRow(t.ttlAmount, `K${netRow}+K${netRow + 1}`, net.plus(vat));
-  localPage(ov, ctx, r - 1, 11);
+  localPage(ov, ctx, r - 1, 11, hints);
 
   if (ctx.opts.includeGate ?? true) buildGate(wb, ctx, sheets, vatRate);
 }
@@ -611,7 +703,7 @@ function typesOf(nodes: LvNode[], lvIndex: number, looseTitle: string): TypeBloc
 }
 
 function buildSections(ctx: Ctx): Section[] {
-  const mode = ctx.opts.sections ?? (ctx.lvs.length > 1 ? "lv" : "group");
+  const mode = ctx.opts.sections ?? "lv";
   const out: Section[] = [];
   ctx.lvs.forEach((lv, i) => {
     if (mode === "lv") out.push({ title: lv.meta.lvName || `LV ${i + 1}`, types: typesOf(lv.nodes, i, lv.meta.lvName) });
@@ -628,7 +720,7 @@ function buildSections(ctx: Ctx): Section[] {
 }
 
 function remarkOf(ctx: Ctx, it: Item): string {
-  return ctx.lvs[it.lvIndex].wonga?.budget.remarks?.[it.p.id] ?? "";
+  return ctx.lvs[it.lvIndex].quote?.budget.remarks?.[it.p.id] ?? "";
 }
 
 function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
@@ -641,143 +733,16 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
   const names = sheetNamer();
   const ovName = names(`${t.estimateDetail} (${t.overview})`);
   const ov = wb.addWorksheet(ovName);
-  const rateCell = `${ref(ovName)}$J$5`;
+  const rateCell = `${ref(ovName)}$E$5`;
   const cp = (it: Item) => ctx.prices[it.lvIndex].positions.get(it.p.id)!;
   const conv = (v: Decimal) => num(v.mul(rate));
   let hasOptional = false;
-
-  /* ---------- overview */
-  [25.7, 11, 34, 46, 7.5, 7, 16, 16, 18, 18, 40].forEach((w, i) => (ov.getColumn(i + 1).width = w));
-  ov.getColumn(2).alignment = { horizontal: "center" };
-  for (let c = 1; c <= 11; c++) style(ov.getRow(1).getCell(c), { fill: "FF000000" });
-  ov.getCell("A1").value = t.estimateDetail;
-  style(ov.getCell("A1"), { font: { name: CAL, size: 11, bold: true, color: { argb: "FFFFFFFF" } }, fill: "FF000000" });
-  ov.getCell("A3").value = t.projectName;
-  ov.getCell("C3").value = ctx.projectName;
-  ov.getCell("A4").value = `${t.date}:`;
-  ov.getCell("C4").value = new Date(Date.UTC(ctx.date.getFullYear(), ctx.date.getMonth(), ctx.date.getDate()));
-  ov.getCell("C4").numFmt = "[$-409]d-mmm-yy;@";
-  ov.getCell("C4").alignment = { horizontal: "left" };
-  if (ctx.client) {
-    ov.getCell("A5").value = t.client;
-    ov.getCell("C5").value = ctx.client;
-  }
-  ov.getCell("I5").value = t.rate;
-  ov.getCell("I5").alignment = { horizontal: "right" };
-  ov.getCell("J5").value = num(rate);
-  ov.getCell("J5").numFmt = `"1 ${ctx.cur.code} = "0.00##" ${(fc?.code ?? ctx.cur.code).replace(/"/g, "")}"`;
-  ov.getCell("J5").font = { name: CAL, size: 11, bold: true };
-  const heads = [t.type, t.no, t.categories, t.description.toUpperCase(), t.qty, t.unit, `${t.pricePerUnit} (${ctx.cur.code})`, `${t.price} (${ctx.cur.code})`, `${t.subTotal} (${ctx.cur.code})`, `${t.subTotal} (${fc?.code ?? ctx.cur.code})`, t.remark];
-  heads.forEach((h, i) => {
-    const c = ov.getRow(7).getCell(i + 1);
-    c.value = h;
-    style(c, { font: { name: CAL, size: 11, bold: true }, fill: GREY35, align: { horizontal: "center", vertical: "middle", wrapText: true }, border: { top: thin, bottom: thin, left: i === 0 ? thin : undefined, right: i === 10 ? thin : undefined } });
-  });
-  ov.getRow(7).height = 30;
-  let r = 8;
-  const sectionCells: string[] = [];
-  let grand = new Decimal(0);
-  for (const [si, s] of sections.entries()) {
-    const hr = r++;
-    for (let c = 1; c <= 11; c++) style(ov.getRow(hr).getCell(c), { font: { name: CAL, size: 11, bold: true }, fill: GREY15, border: { top: thin } });
-    ov.getCell(`A${hr}`).value = `${si + 1}. ${s.title}`;
-    ov.getRow(hr).height = 19.95;
-    const typeCells: string[] = [];
-    let secSum = new Decimal(0);
-    for (const ty of s.types) {
-      const first = r;
-      let tySum = new Decimal(0);
-      for (const it of ty.items) {
-        const x = cp(it);
-        const row = ov.getRow(r);
-        row.getCell(2).value = it.p.oz;
-        row.getCell(3).value = it.p.shortText;
-        const long = plainLong(it.p.longText, 250);
-        if (long) row.getCell(4).value = long;
-        row.getCell(5).value = num(x.quantity);
-        row.getCell(6).value = it.p.unit;
-        if (x.clientUnitPrice) row.getCell(7).value = num(x.clientUnitPrice);
-        let remark = remarkOf(ctx, it);
-        if (x.optional) {
-          hasOptional = true;
-          remark = remark ? `${t.optional}: ${remark}` : t.optional;
-        } else if (x.clientUnitPrice) {
-          setF(row.getCell(8), `G${r}*E${r}`, num(x.clientTotal));
-          if (x.summed) tySum = tySum.plus(x.clientTotal!);
-        }
-        if (remark) row.getCell(11).value = remark;
-        for (let c = 1; c <= 11; c++) {
-          const cell = row.getCell(c);
-          cell.font = { name: CAL, size: 11, italic: x.optional, color: x.optional ? { argb: GREY } : undefined };
-          cell.alignment = { vertical: "top", wrapText: c === 3 || c === 4 || c === 11, horizontal: c === 2 || c === 5 || c === 6 ? "center" : undefined };
-          if (c === 7 || c === 8) cell.numFmt = money;
-          if (c === 1) cell.border = { left: thin };
-          if (c === 11) cell.border = { right: thin };
-        }
-        row.height = Math.max(19.95, Math.max(lines(long, 50), lines(it.p.shortText, 36), lines(remark, 44)) * 15);
-        r++;
-      }
-      const last = r - 1;
-      if (last > first) {
-        ov.mergeCells(`A${first}:A${last}`);
-        ov.mergeCells(`I${first}:I${last}`);
-        ov.mergeCells(`J${first}:J${last}`);
-      }
-      ov.getCell(`A${first}`).value = ty.title;
-      style(ov.getCell(`A${first}`), { font: { name: CAL, size: 11 }, align: { horizontal: "center", vertical: "middle", wrapText: true }, border: { left: thin, top: thin } });
-      setF(ov.getCell(`I${first}`), `SUM(H${first}:H${last})`, num(tySum));
-      style(ov.getCell(`I${first}`), { font: { name: CAL, size: 11 }, numFmt: money, align: { horizontal: "right", vertical: "middle" } });
-      setF(ov.getCell(`J${first}`), `I${first}*${"$J$5"}`, conv(tySum));
-      style(ov.getCell(`J${first}`), { font: { name: CAL, size: 11 }, numFmt: fMoney, align: { horizontal: "right", vertical: "middle" } });
-      typeCells.push(`I${first}`);
-      secSum = secSum.plus(tySum);
-    }
-    setF(ov.getCell(`I${hr}`), sumOf(typeCells), num(secSum));
-    style(ov.getCell(`I${hr}`), { font: { name: CAL, size: 11, bold: true }, fill: GREY15, numFmt: money, align: { horizontal: "right" }, border: { top: thin } });
-    setF(ov.getCell(`J${hr}`), `I${hr}*$J$5`, conv(secSum));
-    style(ov.getCell(`J${hr}`), { font: { name: CAL, size: 11, bold: true }, fill: GREY15, numFmt: fMoney, align: { horizontal: "right" }, border: { top: thin } });
-    sectionCells.push(`I${hr}`);
-    grand = grand.plus(secSum);
-    r++;
-  }
-  const tr = r;
-  ov.mergeCells(`A${tr}:H${tr}`);
-  for (let c = 1; c <= 11; c++) style(ov.getRow(tr).getCell(c), { font: { name: CAL, size: 11, bold: true }, fill: "FFFFFF00", border: allBorders });
-  ov.getCell(`A${tr}`).value = t.total;
-  ov.getCell(`A${tr}`).alignment = { horizontal: "center", vertical: "middle" };
-  setF(ov.getCell(`I${tr}`), sumOf(sectionCells), num(grand));
-  ov.getCell(`I${tr}`).numFmt = money;
-  setF(ov.getCell(`J${tr}`), `I${tr}*$J$5`, conv(grand));
-  ov.getCell(`J${tr}`).numFmt = fMoney;
-  ov.getRow(tr).height = 26.7;
-  r = tr + 1;
-  if (hasOptional) {
-    r++;
-    ov.getCell(`A${r}`).value = t.optionalNote;
-    ov.getCell(`A${r}`).font = { name: CAL, size: 10, italic: true, color: { argb: GREY } };
-    r++;
-  }
-  const notIncluded = ctx.opts.notIncluded ?? [];
-  if (notIncluded.length) {
-    r += 2;
-    ov.getCell(`A${r}`).value = t.notIncluded;
-    ov.getCell(`A${r}`).font = { name: CAL, size: 12, bold: true };
-    ov.getRow(r).height = 19.95;
-    for (const line of notIncluded) {
-      r++;
-      ov.getCell(`A${r}`).value = line;
-      ov.getCell(`A${r}`).font = { name: CAL, size: 12 };
-      ov.getRow(r).height = 19.95;
-    }
-  }
-  if (!fc) ov.getColumn(10).hidden = true;
-  ov.views = [{ state: "frozen", ySplit: 7, showGridLines: true }];
-  ov.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printArea: `A1:K${r}`, printTitlesRow: "7:7", margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 } };
-  ov.headerFooter = { oddFooter: `${ctx.opts.footer ? `&C&8${ctx.opts.footer.replace(/&/g, "&&")}` : ""}&R&8${t.page}` };
+  const totals: { sheet: string; row: number; value: Decimal; optional: number }[] = [];
 
   /* ---------- detail sheets */
   for (const [si, s] of sections.entries()) {
-    const ws = wb.addWorksheet(names(`${si + 1}. ${s.title}`));
+    const sheetName = names(`${si + 1}. ${s.title}`);
+    const ws = wb.addWorksheet(sheetName);
     [18, 25.3, 60.3, 10, 8, 15.7, 16, 16, 40].forEach((w, i) => (ws.getColumn(i + 1).width = w));
     ws.getCell("A6").value = s.title;
     ws.getCell("A6").font = { name: CAL, size: 16, bold: true };
@@ -797,6 +762,7 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
     let rr = 14;
     const subCells: string[] = [];
     let secSum = new Decimal(0);
+    let optionalCount = 0;
     for (const ty of s.types) {
       const first = rr;
       let tySum = new Decimal(0);
@@ -810,7 +776,11 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
         row.getCell(5).value = num(x.quantity);
         if (x.clientUnitPrice) row.getCell(6).value = num(x.clientUnitPrice);
         let remark = remarkOf(ctx, it);
-        if (x.optional) remark = remark ? `${t.optional}: ${remark}` : t.optional;
+        if (x.optional) {
+          hasOptional = true;
+          optionalCount++;
+          remark = remark ? `${t.optional}: ${remark}` : t.optional;
+        }
         else if (x.clientUnitPrice) {
           setF(row.getCell(7), `E${rr}*F${rr}`, num(x.clientTotal));
           setF(row.getCell(8), `G${rr}*${rateCell}`, conv(x.clientTotal!));
@@ -859,5 +829,94 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
     ws.views = [{ state: "frozen", ySplit: 13 }];
     ws.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printArea: `A1:I${tr2}`, printTitlesRow: "13:13", margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 } };
     ws.headerFooter = { oddFooter: `&R&8${t.page}` };
+    totals.push({ sheet: sheetName, row: tr2, value: secSum, optional: optionalCount });
   }
+
+  /* ---------- overview: one row per LV (or section) with links to the detail sheets */
+  [7, 38, 60, 18, 18, 40].forEach((w, i) => (ov.getColumn(i + 1).width = w));
+  for (let c = 1; c <= 6; c++) style(ov.getRow(1).getCell(c), { fill: "FF000000" });
+  ov.getCell("A1").value = t.estimateDetail;
+  style(ov.getCell("A1"), { font: { name: CAL, size: 11, bold: true, color: { argb: "FFFFFFFF" } }, fill: "FF000000" });
+  ov.getCell("A3").value = t.projectName;
+  ov.getCell("C3").value = ctx.projectName;
+  ov.getCell("A4").value = `${t.date}:`;
+  ov.getCell("C4").value = new Date(Date.UTC(ctx.date.getFullYear(), ctx.date.getMonth(), ctx.date.getDate()));
+  ov.getCell("C4").numFmt = "[$-409]d-mmm-yy;@";
+  ov.getCell("C4").alignment = { horizontal: "left" };
+  if (ctx.client) {
+    ov.getCell("A5").value = t.client;
+    ov.getCell("C5").value = ctx.client.split(/\r?\n/)[0];
+  }
+  for (const a of ["A3", "A4", "A5"]) ov.mergeCells(`${a}:${a.replace("A", "B")}`);
+  ov.getCell("D5").value = t.rate;
+  ov.getCell("D5").alignment = { horizontal: "right" };
+  ov.getCell("E5").value = num(rate);
+  ov.getCell("E5").numFmt = `"1 ${ctx.cur.code} = "0.00##" ${(fc?.code ?? ctx.cur.code).replace(/"/g, "")}"`;
+  ov.getCell("E5").font = { name: CAL, size: 11, bold: true };
+  const heads = [t.no, t.categories, t.description.toUpperCase(), `${t.subTotal} (${ctx.cur.code})`, `${t.subTotal} (${fc?.code ?? ctx.cur.code})`, t.remark];
+  heads.forEach((h, i) => {
+    const c = ov.getRow(7).getCell(i + 1);
+    c.value = h;
+    style(c, { font: { name: CAL, size: 11, bold: true }, fill: GREY35, align: { horizontal: "center", vertical: "middle", wrapText: true }, border: allBorders });
+  });
+  ov.getRow(7).height = 30;
+  let r = 8;
+  let grand = new Decimal(0);
+  for (const [si, s] of sections.entries()) {
+    const tot = totals[si];
+    const row = ov.getRow(r);
+    const desc = s.types.map((ty) => ty.title).filter(Boolean).join(", ");
+    const remark = tot.optional ? `${tot.optional} x ${t.optional}` : "";
+    row.getCell(1).value = si + 1;
+    row.getCell(2).value = s.title;
+    if (desc) row.getCell(3).value = desc;
+    setF(row.getCell(4), `${ref(tot.sheet)}G${tot.row}`, num(tot.value));
+    setF(row.getCell(5), `D${r}*$E$5`, conv(tot.value));
+    if (remark) row.getCell(6).value = remark;
+    for (let c = 1; c <= 6; c++) {
+      const cell = row.getCell(c);
+      cell.font = { name: CAL, size: 11, bold: c === 2 };
+      cell.border = allBorders;
+      cell.alignment = { vertical: "top", wrapText: c === 2 || c === 3 || c === 6, horizontal: c === 1 ? "center" : undefined };
+      if (c === 4) cell.numFmt = money;
+      if (c === 5) cell.numFmt = fMoney;
+    }
+    row.height = Math.max(19.95, Math.max(lines(desc, 62), lines(s.title, 38), lines(remark, 40)) * 15);
+    grand = grand.plus(tot.value);
+    r++;
+  }
+  const tr = r;
+  ov.mergeCells(`A${tr}:C${tr}`);
+  for (let c = 1; c <= 6; c++) style(ov.getRow(tr).getCell(c), { font: { name: CAL, size: 11, bold: true }, fill: "FFFFFF00", border: allBorders });
+  ov.getCell(`A${tr}`).value = t.total;
+  ov.getCell(`A${tr}`).alignment = { horizontal: "center", vertical: "middle" };
+  setF(ov.getCell(`D${tr}`), sections.length ? `SUM(D8:D${tr - 1})` : "0", num(grand));
+  ov.getCell(`D${tr}`).numFmt = money;
+  setF(ov.getCell(`E${tr}`), `D${tr}*$E$5`, conv(grand));
+  ov.getCell(`E${tr}`).numFmt = fMoney;
+  ov.getRow(tr).height = 26.7;
+  r = tr + 1;
+  if (hasOptional) {
+    r++;
+    ov.getCell(`A${r}`).value = t.optionalNote;
+    ov.getCell(`A${r}`).font = { name: CAL, size: 10, italic: true, color: { argb: GREY } };
+    r++;
+  }
+  const notIncluded = ctx.opts.notIncluded ?? [];
+  if (notIncluded.length) {
+    r += 2;
+    ov.getCell(`A${r}`).value = t.notIncluded;
+    ov.getCell(`A${r}`).font = { name: CAL, size: 12, bold: true };
+    ov.getRow(r).height = 19.95;
+    for (const line of notIncluded) {
+      r++;
+      ov.getCell(`A${r}`).value = line;
+      ov.getCell(`A${r}`).font = { name: CAL, size: 12 };
+      ov.getRow(r).height = 19.95;
+    }
+  }
+  if (!fc) ov.getColumn(5).hidden = true;
+  ov.views = [{ state: "frozen", ySplit: 7, showGridLines: true }];
+  ov.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printArea: `A1:F${r}`, printTitlesRow: "7:7", margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 } };
+  ov.headerFooter = { oddFooter: `${ctx.opts.footer ? `&C&8${ctx.opts.footer.replace(/&/g, "&&")}` : ""}&R&8${t.page}` };
 }

@@ -1,18 +1,18 @@
 # Logging
 
-wonga schreibt Protokolle, damit wir Fehler bei Nutzern nachvollziehen können.
+Quote schreibt Protokolle, damit wir Fehler bei Nutzern nachvollziehen können.
 
 ## Ablageort
 
-Eine Datei je Tag: `wonga-JJJJ-MM-TT.log`. Dateien älter als 30 Tage löscht wonga beim Start.
+Eine Datei je Tag: `quote-JJJJ-MM-TT.log`. Dateien älter als 30 Tage löscht Quote beim Start.
 
 | System | Ordner |
 |---|---|
-| Windows | `%LOCALAPPDATA%\de.cheil.wonga\logs` |
-| macOS | `~/Library/Logs/de.cheil.wonga` |
-| Linux | `~/.local/share/de.cheil.wonga/logs` |
+| Windows | `%LOCALAPPDATA%\de.cheil.quote\logs` |
+| macOS | `~/Library/Logs/de.cheil.quote` |
+| Linux | `~/.local/share/de.cheil.quote/logs` |
 
-Der Ordner kommt aus Tauri (`app_log_dir`) und hängt an der App-Kennung `de.cheil.wonga`.
+Der Ordner kommt aus Tauri (`app_log_dir`) und hängt an der App-Kennung `de.cheil.quote`.
 
 ## Format
 

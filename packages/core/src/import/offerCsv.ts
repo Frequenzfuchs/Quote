@@ -1,8 +1,8 @@
 /**
- * AI offer import: "wonga-offer-csv v1".
+ * AI offer import: "quote-offer-csv v1".
  *
  * An external AI (ChatGPT, Copilot, ...) turns a supplier PDF into this CSV
- * using the prompt from buildOfferPrompt(). wonga parses it tolerantly and
+ * using the prompt from buildOfferPrompt(). Quote parses it tolerantly and
  * recalculates every line, subtotal and total itself. Each deviation becomes
  * one issue the UI can show, ignore, or resolve by excluding the line.
  */
@@ -11,7 +11,7 @@ import type { Dec, GroupNode, Id, Lv } from "../model";
 import { errorInfo, log, snippet } from "../log";
 import { addOfferToLv, type OfferItem, type OfferParseResult, type OfferToLvOptions } from "./offer";
 
-export const OFFER_CSV_FORMAT = "wonga-offer-csv";
+export const OFFER_CSV_FORMAT = "quote-offer-csv";
 export const OFFER_CSV_VERSION = 1;
 export const OFFER_CSV_COLUMNS = ["type", "oz", "short_text", "long_text", "qty", "unit", "unit_price", "total", "note"] as const;
 export const OFFER_CSV_HEADER = OFFER_CSV_COLUMNS.join(";");
@@ -19,7 +19,7 @@ export const OFFER_CSV_META_KEYS = ["format", "supplier", "offer_no", "date", "c
 
 export type OfferCsvRowType = "META" | "GROUP" | "ITEM" | "OPTIONAL" | "SUBTOTAL" | "TOTAL" | "CHECK";
 
-export const OFFER_CSV_SPEC = `Format "wonga-offer-csv v1"
+export const OFFER_CSV_SPEC = `Format "quote-offer-csv v1"
 
 Zeichensatz UTF-8, Trennzeichen Semikolon (;), Dezimalpunkt (1234.50), keine Tausendertrennzeichen, keine Währungszeichen in Zahlenfeldern.
 Felder mit Semikolon, Anführungszeichen oder Zeilenumbruch stehen in doppelten Anführungszeichen; ein Anführungszeichen im Text wird verdoppelt ("").
@@ -87,7 +87,7 @@ TOTAL;;Summe netto;;;;;3150.00;
 const PROMPT_EN = `Bitte überführe das beigefügte Zulieferer Angebot in unser Textformat.
 (Please convert the attached supplier offer into our text format.)
 
-Format "wonga-offer-csv v1"
+Format "quote-offer-csv v1"
 
 UTF-8, semicolon (;) as separator, decimal point (1234.50), no thousands separators, no currency signs in number fields.
 Fields containing a semicolon, quote or line break are wrapped in double quotes; a quote inside text is doubled ("").
@@ -172,7 +172,7 @@ export interface OfferCsvGroup {
   /** SUBTOTAL as stated, if any. */
   subtotal?: Dec;
   subtotalLine?: number;
-  /** Sum of the non-optional items computed by wonga (line totals, or qty*unit_price if total is empty). */
+  /** Sum of the non-optional items computed by Quote (line totals, or qty*unit_price if total is empty). */
   computed: Dec;
 }
 
@@ -217,7 +217,7 @@ export interface OfferCsvResult {
   /** TOTAL row as stated. */
   total?: Dec;
   totalLine?: number;
-  /** wonga's own net sum of all non-optional items. */
+  /** Quote's own net sum of all non-optional items. */
   computedNet: Dec;
   checks: OfferCsvAiCheck[];
   issues: OfferCsvIssue[];

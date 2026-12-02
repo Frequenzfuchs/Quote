@@ -13,11 +13,14 @@ Erledigt:
 - LV-Prüfung, erweiterte Funktionen, Rückgängig/Wiederherstellen, Lesezeichen, Notizen.
 - Oberfläche in DE, EN, KO. Planer- und Bieter-Modus.
 - Native Hülle: Sperren, atomares Speichern, Sicherungsstände. Build für Windows und macOS.
-- AVAPLAN-Format `.aslv` und `.asproj` lesen und schreiben, byte-treu. Begleitdatei `_wonga` für alles, was das Format nicht kann.
+- AVAPLAN-Format `.aslv` und `.asproj` lesen und schreiben, byte-treu. Begleitdatei `_quote` für alles, was das Format nicht kann.
 - Kalkulation: Aufschlag je Projekt, LV, Gruppe und Position, Preisbasis (Kostenansatz, Bieter, importiertes Angebot), Spalten Aufschlag, Kunden-EP und Kunden-GB, Einkauf, Kunde und Marge in der Statusleiste, Übernahme der Kundenpreise in den Kostenansatz.
 - Kundenbudget als Excel: Layout International (Paris Studio) und Lokal (A4, SEUK SOW 4), LVs wählbar, Sprache, Fremdwährung mit Kurs, "Not included", Gate-Blatt.
-- Angebots-Import per KI-CSV ("wonga-offer-csv v1", siehe [OFFER-CSV.md](OFFER-CSV.md)): wonga liefert den Prompt, eine fremde KI wandelt das Zulieferer-PDF um, wonga rechnet Zeilen, Untersummen und Summen nach und zeigt jede Abweichung einzeln. Der alte Text-/PDF-Parser bleibt im Kern, die Oberfläche nutzt ihn nicht mehr.
-- Budget-Export Lokal mit Cheil-Logo oben rechts und Firmendaten im Seitenfuß jeder Druckseite.
+- Angebots-Import per KI-CSV ("quote-offer-csv v1", siehe [OFFER-CSV.md](OFFER-CSV.md)): Quote liefert den Prompt, eine fremde KI wandelt das Zulieferer-PDF um, Quote rechnet Zeilen, Untersummen und Summen nach und zeigt jede Abweichung einzeln. Der alte Text-/PDF-Parser bleibt im Kern, die Oberfläche nutzt ihn nicht mehr.
+- Budget-Export Lokal mit Logo oben rechts im Seitenkopf und Firmendaten im Seitenfuß jeder Druckseite, eigene Seitenumbrüche, siehe [EXPORT-LAYOUTS.md](EXPORT-LAYOUTS.md).
+- Budget-Export International: Übersicht mit einer Zeile je LV, dahinter ein Blatt je LV.
+- Programmname Quote (frühe Alpha), vorher wonga. Begleitdatei `_quote`, alte `_wonga`-Dateien werden weiter gelesen.
+- Neues Projekt und neues LV im AVAPLAN-Aufbau, Dateinamen nach Schema `YYMMDD_Kunde_Projekt`.
 - Logging in Tagesdateien mit 30 Tagen Aufbewahrung und Export als Zip, siehe [LOGGING.md](LOGGING.md).
 - DIN 276 und Kostengruppen sind aus dem Modell entfernt. Die Daten bleiben in der `.aslv` unverändert erhalten.
 

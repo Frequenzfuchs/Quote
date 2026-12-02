@@ -1,9 +1,9 @@
 /**
- * Sidecar files "X.aslv_wonga" and "P.asproj_wonga".
+ * Sidecar files "X.aslv_quote" and "P.asproj_quote".
  *
- * The AVAPLAN 2017 files stay untouched by wonga-only data. Everything the
+ * The AVAPLAN 2017 files stay untouched by quote-only data. Everything the
  * format cannot store (markups, offer origins, budget export settings) lives
- * in a JSON file next to it: same folder, full file name plus "_wonga".
+ * in a JSON file next to it: same folder, full file name plus "_quote".
  *
  * LV nodes are linked by the AVAPLAN item ID (attribute ID of Folder/Point),
  * which stays stable across saves. New nodes without an AVAPLAN ID yet are
@@ -16,17 +16,25 @@ import { attr } from "./legacy/xml";
 import type { BudgetSettings, Dec, Id, ImportOrigin, Lv, LvExtras, LvNode, OfferRef, PriceBasis } from "./model";
 import { walk } from "./tree";
 
-export const SIDECAR_FORMAT = "wonga-sidecar";
+export const SIDECAR_FORMAT = "quote-sidecar";
 export const SIDECAR_VERSION = 1;
-export const SIDECAR_SUFFIX = "_wonga";
+export const SIDECAR_SUFFIX = "_quote";
+/** Formats and suffixes of the predecessor "wonga"; still read, never written. */
+export const LEGACY_SIDECAR_FORMATS = ["wonga-sidecar"];
+export const LEGACY_SIDECAR_SUFFIXES = ["_wonga"];
 
-/** "C:\\p\\T_L.aslv" -> "C:\\p\\T_L.aslv_wonga" */
+/** "C:\\p\\T_L.aslv" -> "C:\\p\\T_L.aslv_quote" */
 export function sidecarName(path: string): string {
   return path + SIDECAR_SUFFIX;
 }
 
+/** Older sidecar names to try when no "_quote" file exists: ["...T_L.aslv_wonga"]. */
+export function legacySidecarNames(path: string): string[] {
+  return LEGACY_SIDECAR_SUFFIXES.map((x) => path + x);
+}
+
 export function isSidecarName(path: string): boolean {
-  return path.endsWith(SIDECAR_SUFFIX);
+  return path.endsWith(SIDECAR_SUFFIX) || LEGACY_SIDECAR_SUFFIXES.some((x) => path.endsWith(x));
 }
 
 /* ============================================================== file types */
@@ -122,10 +130,11 @@ export function readSidecar(text: string | Uint8Array | null | undefined): Sidec
   if (!s.trim()) return null;
   try {
     const j = JSON.parse(s) as SidecarFile;
-    if (!j || typeof j !== "object" || j.format !== SIDECAR_FORMAT) {
+    if (!j || typeof j !== "object" || (j.format !== SIDECAR_FORMAT && !LEGACY_SIDECAR_FORMATS.includes(j.format as string))) {
       log.warn("sidecar", "Begleitdatei hat ein fremdes Format und wird ignoriert", { excerpt: snippet(s) });
       return null;
     }
+    j.format = SIDECAR_FORMAT;
     if (j.kind !== "lv" && j.kind !== "project") (j as { kind: string }).kind = "lv";
     return j;
   } catch (err) {
@@ -148,10 +157,10 @@ function legacyId(n: LvNode): string | undefined {
   return attr(n.legacy, "ID");
 }
 
-/** Copies the sidecar data into lv.wonga (internal node ids). Without sidecar lv.wonga gets defaults. */
+/** Copies the sidecar data into lv.quote (internal node ids). Without sidecar lv.quote gets defaults. */
 export function applySidecar(lv: Lv, sc: SidecarFile | null): Lv {
   const ex = emptyLvExtras();
-  lv.wonga = ex;
+  lv.quote = ex;
   if (!sc || sc.kind !== "lv") return lv;
   for (const [k, v] of Object.entries(sc)) if (!LV_KEYS.has(k)) ex.extra[k] = v;
   if (sc.markup !== undefined) ex.markup = String(sc.markup);
@@ -193,9 +202,9 @@ export function applySidecar(lv: Lv, sc: SidecarFile | null): Lv {
   return lv;
 }
 
-/** Builds the sidecar content from lv.wonga. */
+/** Builds the sidecar content from lv.quote. */
 export function extractSidecar(lv: Lv): LvSidecarFile {
-  const ex = lv.wonga ?? emptyLvExtras();
+  const ex = lv.quote ?? emptyLvExtras();
   const out: LvSidecarFile = { ...ex.extra, format: SIDECAR_FORMAT, version: SIDECAR_VERSION, kind: "lv" };
   if (ex.markup !== undefined && ex.markup !== "") out.markup = ex.markup;
   const pb: PriceBasis | undefined = ex.priceBasis;
@@ -229,7 +238,7 @@ export function extractSidecar(lv: Lv): LvSidecarFile {
   return out;
 }
 
-/** True when the LV carries wonga-only data that needs a sidecar file. */
+/** True when the LV carries quote-only data that needs a sidecar file. */
 export function lvNeedsSidecar(lv: Lv): boolean {
   const sc = extractSidecar(lv);
   return Object.keys(sc).some((k) => !["format", "version", "kind"].includes(k));
@@ -244,7 +253,7 @@ export function lvSidecarText(lv: Lv): string | null {
 
 export function applyProjectSidecar(project: Project, sc: SidecarFile | null): Project {
   const ex = emptyProjectExtras();
-  project.wonga = ex;
+  project.quote = ex;
   if (!sc || sc.kind !== "project") return project;
   for (const [k, v] of Object.entries(sc)) if (!PROJECT_KEYS.has(k)) ex.extra[k] = v;
   if (sc.markup !== undefined) ex.markup = String(sc.markup);
@@ -254,7 +263,7 @@ export function applyProjectSidecar(project: Project, sc: SidecarFile | null): P
 }
 
 export function extractProjectSidecar(project: Project): ProjectSidecarFile {
-  const ex = project.wonga ?? emptyProjectExtras();
+  const ex = project.quote ?? emptyProjectExtras();
   const out: ProjectSidecarFile = { ...ex.extra, format: SIDECAR_FORMAT, version: SIDECAR_VERSION, kind: "project" };
   if (ex.markup !== undefined && ex.markup !== "") out.markup = ex.markup;
   if (Object.keys(ex.budget).length) out.budget = ex.budget;

@@ -3,7 +3,7 @@ import { addOfferCsvToLv, buildOfferPrompt, createLv, OFFER_CSV_HEADER, OFFER_CS
 
 const GOOD = `\`\`\`csv
 ${OFFER_CSV_HEADER}
-META;format;wonga-offer-csv v1;;;;;;
+META;format;quote-offer-csv v1;;;;;;
 META;supplier;Muster Messebau GmbH;;;;;;
 META;offer_no;A-118;;;;;;
 META;date;2026-12-02;;;;;;
@@ -39,7 +39,7 @@ CHECK,A1,,,,,,301.50,3 x 100.50 = 301.50
 FOO,x,y,,,,,,
 `;
 
-describe("wonga-offer-csv v1", () => {
+describe("quote-offer-csv v1", () => {
   it("builds a prompt that starts with the fixed sentence and contains format, rules and cross-check", () => {
     for (const lang of ["de", "en"] as const) {
       const p = buildOfferPrompt(lang);
@@ -110,7 +110,7 @@ describe("wonga-offer-csv v1", () => {
     expect(g.children.map((c) => (c.type === "group" ? c.title : ""))).toEqual(["Bühne", "Licht"]);
     const ps = positions(lv);
     expect(ps.map((p) => [p.shortText, p.unitPrice, p.kind])).toEqual([["Bühnenpodest", "1800", "normal"], ["Teppich nach Wahl", "0", "contingent"], ["LED Spot", "225", "normal"]]);
-    expect(lv.wonga!.origins[ps[0].id]).toMatchObject({ source: "ai-csv", supplier: "Muster Messebau GmbH" });
-    expect(lv.wonga!.offers[0].net).toBe("3150");
+    expect(lv.quote!.origins[ps[0].id]).toMatchObject({ source: "ai-csv", supplier: "Muster Messebau GmbH" });
+    expect(lv.quote!.offers[0].net).toBe("3150");
   });
 });

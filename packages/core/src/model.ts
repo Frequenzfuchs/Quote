@@ -185,7 +185,7 @@ export interface Bidder {
 }
 
 export interface Lv {
-  format: "wonga-lv";
+  format: "quote-lv";
   formatVersion: 1;
   id: Id;
   meta: LvMeta;
@@ -203,12 +203,12 @@ export interface Lv {
   legacy?: { doc: XDoc };
   /**
    * Data the .aslv format cannot store (markups, offer origins, budget settings).
-   * Never written into the .aslv; saved in the sidecar file "X.aslv_wonga" (see sidecar.ts).
+   * Never written into the .aslv; saved in the sidecar file "X.aslv_quote" (see sidecar.ts).
    */
-  wonga?: LvExtras;
+  quote?: LvExtras;
 }
 
-/* ============================================================ wonga extras */
+/* ============================================================ Quote extras */
 
 /** Purchase price basis for client prices. */
 export type PriceBasis =
