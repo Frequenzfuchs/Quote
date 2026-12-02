@@ -1,8 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
-import { exportBudgetXlsx, readAslv, readAsproj, DEFAULT_COMPANY_FOOTER } from "../src";
+import {
+  exportBudgetXlsx, readAslv, readAsproj, DEFAULT_COMPANY_FOOTER, createProject, createLvForProject, createGroup, createPosition,
+  insertNode, type Lv, type Project,
+} from "../src";
 
 /** Child order of CT_Worksheet (ECMA-376 18.3.1.99). */
 const SHEET_ORDER = ["sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData", "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter", "sortState", "dataConsolidate", "customSheetViews", "mergeCells", "phoneticPr", "conditionalFormatting", "dataValidations", "hyperlinks", "printOptions", "pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks", "customProperties", "cellWatches", "ignoredErrors", "smartTags", "drawing", "legacyDrawing", "legacyDrawingHF", "drawingHF", "picture", "oleObjects", "controls", "webPublishItems", "tableParts", "extLst"];
@@ -101,8 +104,32 @@ const dir = join(__dirname, "fixtures/bec");
 const PNG = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
 
 describe("local budget xlsx package validity", () => {
-  const project = readAsproj(readFileSync(join(dir, "BEC SOW 4.0 Transport_and_Lead.asproj")));
-  const lvs = project.lvs.map((r) => readAslv(readFileSync(join(dir, r.fileName))));
+  // Real AVAPLAN fixtures are not in git (client data); CI uses a generated project.
+  const fixture = join(dir, "BEC SOW 4.0 Transport_and_Lead.asproj");
+  let project: Project;
+  let lvs: Lv[];
+  if (existsSync(fixture)) {
+    project = readAsproj(readFileSync(fixture));
+    lvs = project.lvs.map((r) => readAslv(readFileSync(join(dir, r.fileName))));
+  } else {
+    project = createProject({ client: "Samsung UK", project: "BEC Test", vatRate: "19", currency: "€" });
+    lvs = ["SOW 4.0", "SOW 4.1"].map((name) => {
+      const lv = createLvForProject(project, name);
+      for (let g = 0; g < 6; g++) {
+        const grp = createGroup(`Gruppe ${g + 1}`);
+        insertNode(lv, grp, null);
+        for (let i = 0; i < 12; i++) {
+          const pos = createPosition();
+          pos.shortText = `Position ${g + 1}.${i + 1} mit etwas längerem Kurztext`;
+          pos.quantity = String(i + 1);
+          pos.unit = "pcs";
+          pos.unitPrice = String(100 + i);
+          insertNode(lv, pos, grp.id, "inside");
+        }
+      }
+      return lv;
+    });
+  }
 
   it("default export (text footer fallback) has valid package, order and header/footer length", async () => {
     const bytes = await exportBudgetXlsx(project, lvs, "local", {});
