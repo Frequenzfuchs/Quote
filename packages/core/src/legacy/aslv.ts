@@ -2,8 +2,8 @@
  * AVAPLAN 2017 LV format (.aslv): zlib-compressed UTF-8 XML (with BOM),
  * root <AVAPLANStudio T="LV">. See docs/AVAPLAN-FORMAT.md.
  *
- * Reading maps the known parameters into the AVA Desk model and keeps every
- * original element. Writing starts from those elements, so data that AVA Desk
+ * Reading maps the known parameters into the Wonga model and keeps every
+ * original element. Writing starts from those elements, so data that Wonga
  * does not understand yet (contract, billing, payments, unknown parameters)
  * survives a save unchanged.
  */
@@ -192,6 +192,59 @@ export function readAslv(data: string | Uint8Array): Lv {
 /* ================================================================== write */
 
 /** Problems that prevent a faithful AVAPLAN file. Shown to the user before saving. */
+/**
+ * Features the .aslv format (AVAPLAN 2017) cannot store yet. Wonga files must
+ * stay fully compatible, so the UI greys these out. Set one to true once the
+ * writer supports it, and the UI offers it again.
+ */
+export const ASLV_FEATURES = {
+  newTexts: false,
+  alternatives: false,
+  surcharge: false,
+  priceShares: false,
+  discount: false,
+  omitted: false,
+} as const;
+export type AslvFeature = keyof typeof ASLV_FEATURES;
+
+export function formatSupports(feature: AslvFeature): boolean {
+  return ASLV_FEATURES[feature];
+}
+
+/**
+ * Removes content the format cannot store (see ASLV_FEATURES), in place.
+ * Returns the i18n keys of the removed kinds, empty when nothing changed.
+ */
+export function normalizeForAslv(lv: Lv): string[] {
+  const hit = new Set<string>();
+  const walk = (ns: LvNode[]): LvNode[] =>
+    ns.filter((n) => {
+      if (n.type === "text") {
+        if (!n.legacy && !ASLV_FEATURES.newTexts) { hit.add("aslv.textsNotSupported"); return false; }
+        return true;
+      }
+      if (n.type === "group") n.children = walk(n.children);
+      if (!ASLV_FEATURES.discount && n.discount) { delete n.discount; hit.add("aslv.discountNotSupported"); }
+      if (n.type === "position") {
+        if (!ASLV_FEATURES.alternatives && (n.kind === "base" || n.kind === "alternative")) {
+          n.kind = "normal"; n.alternativeTo = undefined; hit.add("aslv.alternativesNotSupported");
+        }
+        if (!ASLV_FEATURES.surcharge && (n.kind === "surcharge" || n.surcharged)) {
+          if (n.kind === "surcharge") n.kind = "normal";
+          n.surcharged = false; n.surchargePercent = undefined; hit.add("aslv.surchargeNotSupported");
+        }
+        if (!ASLV_FEATURES.priceShares && n.priceShares) { n.priceShares = null; hit.add("aslv.priceSharesNotSupported"); }
+        if (!ASLV_FEATURES.omitted && n.omitted) { n.omitted = false; hit.add("aslv.omittedNotSupported"); }
+      }
+      return true;
+    });
+  lv.nodes = walk(lv.nodes);
+  if (!ASLV_FEATURES.discount && (lv.discount || lv.skontoPercent)) {
+    lv.discount = undefined; lv.skontoPercent = undefined; hit.add("aslv.discountNotSupported");
+  }
+  return [...hit];
+}
+
 export function aslvCompatIssues(lv: Lv): string[] {
   const issues = new Set<string>();
   const walk = (ns: LvNode[]) => {
@@ -429,7 +482,7 @@ export function writeAslvXml(lv: Lv): string {
     if (!b.legacyId) b.legacyId = String(nextBidderId++);
     lvChanged = setBieter(lvX, b.legacyId, [["Name", b.name], ...lvSums(bidderTotals.get(b)!)], lvB0) || lvChanged;
   }
-  // Remove bidders that were deleted in AVA Desk.
+  // Remove bidders that were deleted in Wonga.
   const keep = new Set(["0", ...lv.bidders.map((b) => b.legacyId!)]);
   const before = lvBl.c.length;
   lvBl.c = lvBl.c.filter((b) => keep.has(attr(b, "BieterID") ?? ""));

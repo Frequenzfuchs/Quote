@@ -184,7 +184,7 @@ export interface Bidder {
 }
 
 export interface Lv {
-  format: "ava-desk-lv";
+  format: "wonga-lv";
   formatVersion: 1;
   id: Id;
   meta: LvMeta;

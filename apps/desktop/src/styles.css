@@ -193,3 +193,5 @@ table.stats td:last-child { text-align: right; font-variant-numeric: tabular-num
 .project-panel button { text-align: left; border: 0; background: none; padding: 7px 12px; display: flex; flex-direction: column; cursor: pointer; }
 .project-panel button:hover { background: rgba(0,0,0,.05); }
 .project-panel button.on { background: var(--accent-soft, #e3eefc); }
+.contents { display: contents; }
+fieldset:disabled { opacity: 0.45; }

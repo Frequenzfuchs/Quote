@@ -1,7 +1,7 @@
 import type { Dict } from "./de";
 
 const en: Dict = {
-  "app.title": "AVA Desk",
+  "app.title": "Wonga",
   "app.untitled": "Untitled BoQ",
   "app.readOnly": "Read-only",
   "app.lockedBy": "Locked by {who}",
@@ -25,7 +25,8 @@ const en: Dict = {
   "project.netTotal": "Net total",
   "project.missingLv": "BoQ file missing in project.",
   "project.emptyZip": "The archive contains no AVAPLAN BoQ.",
-  "dlg.aslvIssues": "AVAPLAN 2017 cannot store this content, it will be lost:\n{list}\n\nSave anyway?",
+  "fmt.unsupported": "Not available in AVAPLAN 2017 format",
+  "fmt.normalized": "Cannot be stored in AVAPLAN 2017, removed: {list}",
   "aslv.textsNotSupported": "new note texts",
   "aslv.alternativesNotSupported": "base and alternative items",
   "aslv.surchargeNotSupported": "surcharge items",
@@ -56,7 +57,7 @@ const en: Dict = {
   "extras.check": "Check BoQ …",
   "extras.convert": "Convert currency …",
   "extras.settings": "Settings …",
-  "help.about": "About AVA Desk",
+  "help.about": "About Wonga",
 
   "tab.lv": "Bill of quantities",
   "tab.bids": "Bid review",

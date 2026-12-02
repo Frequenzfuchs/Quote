@@ -38,7 +38,7 @@ Für Zulieferer kann ein eigener Installer gebaut werden, der fest im Bieter-Mod
 ## Dateien und Sperren
 
 - Öffnen setzt eine Sperrdatei `<datei>.lock.json` mit Benutzer, Rechner, Prozess und Zeit. Ein zweiter Benutzer öffnet schreibgeschützt.
-- Speichern schreibt erst in eine temporäre Datei und benennt dann um. Der vorige Stand wandert nach `.ava-backup/` neben der Datei (20 Stände).
+- Speichern schreibt erst in eine temporäre Datei und benennt dann um. Der vorige Stand wandert nach `.wonga-backup/` neben der Datei (20 Stände).
 - Scheitert das Speichern, liegt der Inhalt in `<datei>~`.
 - Die Dateiendung `.aslv`/`.asproj` wird erst mit dem Altformat-Codec registriert, damit eine parallel installierte AVAPLAN-Version ihre Dateien behält.
 

@@ -2,7 +2,7 @@ import type { Dict } from "./de";
 
 /** Korean UI texts. Machine-drafted; review by a native speaker with construction background recommended. */
 const ko: Dict = {
-  "app.title": "AVA Desk",
+  "app.title": "Wonga",
   "app.untitled": "제목 없는 내역서",
   "app.readOnly": "읽기 전용",
   "app.lockedBy": "{who} 님이 잠금",
@@ -26,7 +26,8 @@ const ko: Dict = {
   "project.netTotal": "순합계",
   "project.missingLv": "프로젝트에 내역서 파일이 없습니다.",
   "project.emptyZip": "압축 파일에 AVAPLAN 내역서가 없습니다.",
-  "dlg.aslvIssues": "AVAPLAN 2017은 다음 내용을 저장할 수 없어 손실됩니다:\n{list}\n\n그래도 저장하시겠습니까?",
+  "fmt.unsupported": "AVAPLAN 2017 형식에서는 사용할 수 없음",
+  "fmt.normalized": "AVAPLAN 2017에 저장할 수 없어 제거됨: {list}",
   "aslv.textsNotSupported": "새 안내 텍스트",
   "aslv.alternativesNotSupported": "기본/대안 항목",
   "aslv.surchargeNotSupported": "할증 항목",
@@ -57,7 +58,7 @@ const ko: Dict = {
   "extras.check": "내역서 검사 …",
   "extras.convert": "통화 환산 …",
   "extras.settings": "설정 …",
-  "help.about": "AVA Desk 정보",
+  "help.about": "Wonga 정보",
 
   "tab.lv": "내역서",
   "tab.bids": "견적 검토",

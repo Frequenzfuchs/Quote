@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   bulkEdit, cloneWithNewIds, codecForExtension, convertLv, createGroup, createLv, createPosition, createText, CURRENCY_PRESETS,
   D, exportLvToExcel, findNode, formatMoney, formatNumber, importLvFromExcel, insertNode, locate, moveNodes,
-  aslvCodec, aslvCompatIssues, isAsproj, readAsproj, updateProjectLv, writeAsproj, type Project,
+  aslvCodec, isAsproj, normalizeForAslv, readAsproj, updateProjectLv, writeAsproj, type Project,
   partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, sampleLv, splitShares, StructureError, suggestOz, walk,
   type Id, type Lv, type LvNode, type TextKind,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
-import { can, loadPrefs, savePrefs, type Prefs } from "./prefs";
+import { can, formatSupports, loadPrefs, savePrefs, type Prefs } from "./prefs";
 import { unzipSync } from "fflate";
 import {
   appInfo, baseName, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes,
@@ -23,14 +23,14 @@ type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortc
 type DialogKind = null | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about";
 
 const DOC_FILTERS = [
-  { name: "AVAPLAN", extensions: isTauri ? ["aslv", "asproj", "avalv"] : ["aslv", "asproj", "avalv", "zip"] },
+  { name: "AVAPLAN", extensions: isTauri ? ["aslv", "asproj"] : ["aslv", "asproj", "zip"] },
 ];
 const SAVE_FILTERS = [{ name: "AVAPLAN LV", extensions: ["aslv"] }];
 
 /** Opened AVAPLAN project; files holds LV bytes when opened from a zip in the browser. */
 interface ProjectState { project: Project; path: string | null; files?: Map<string, Uint8Array> }
 const XLS_FILTERS = [{ name: "Excel / CSV", extensions: ["xlsx", "xls", "csv"] }];
-const CLIP_TAG = "ava-desk-nodes";
+const CLIP_TAG = "wonga-nodes";
 let clipFallback = "";
 
 function Menu({ label, items }: { label: string; items: MenuItem[] }) {
@@ -171,7 +171,7 @@ export default function App() {
         for (const [k, v] of Object.entries(unzipSync(r.bytes))) files.set(baseName(k).toLowerCase(), v);
         const pf = [...files.keys()].find((k) => k.endsWith(".asproj"));
         if (pf) return await openProject(readAsproj(files.get(pf)!), null, files);
-        const lf = [...files.keys()].find((k) => k.endsWith(".aslv") || k.endsWith(".avalv"));
+        const lf = [...files.keys()].find((k) => k.endsWith(".aslv"));
         if (!lf) return fail(new Error("project.emptyZip"));
         setProj(null);
         return await loadLvBytes(files.get(lf)!, { path: null, name: lf, readOnly: false, lockedBy: null });
@@ -188,8 +188,6 @@ export default function App() {
     if (!lv) return;
     if (doc.readOnly && !as) return fail(new Error("error.readOnly"));
     try {
-      const issues = aslvCompatIssues(lv);
-      if (issues.length && !(await confirmDialog(t("dlg.aslvIssues", { list: issues.map((x) => t(x)).join("\n") })))) return;
       const legacyPath = doc.path && /\.aslv$/i.test(doc.path) ? doc.path : null;
       const base = (lv.meta.lvName || "LV").replace(/[\\/:*?"<>|]/g, "_");
       const suggested = proj?.path ? joinPath(dirOf(proj.path), `${base}.aslv`) : `${base}.aslv`;
@@ -223,12 +221,17 @@ export default function App() {
     setProj(null);
   };
 
+  const reportNormalized = (keys: string[]) => {
+    if (keys.length) info(t("fmt.normalized", { list: keys.map((k) => t(k)).join(", ") }));
+  };
+
   const importExcel = async () => {
     try {
       const f = await pickAndReadBytes(XLS_FILTERS);
       if (!f) return;
       const next = importLvFromExcel(f.bytes, lv ?? undefined);
       if (lv) next.meta = { ...lv.meta };
+      reportNormalized(normalizeForAslv(next));
       await startDoc(next, { name: "" });
     } catch (e) {
       fail(e);
@@ -241,8 +244,10 @@ export default function App() {
       const f = await pickAndReadBytes(XLS_FILTERS);
       if (!f || !lv) return;
       let result = { updated: 0, unmatched: [] as string[] };
-      mutate((d) => { result = partialImportFromExcel(d, f.bytes, fields); });
+      let removed: string[] = [];
+      mutate((d) => { result = partialImportFromExcel(d, f.bytes, fields); removed = normalizeForAslv(d); });
       info(t("dlg.partialDone", { n: result.updated, m: result.unmatched.length }));
+      reportNormalized(removed);
     } catch (e) {
       fail(e);
     }
@@ -339,6 +344,7 @@ export default function App() {
     try {
       const nodes = (JSON.parse(text)[CLIP_TAG] as LvNode[]).map((n) => cloneWithNewIds(n));
       if (!nodes.length) return;
+      let removed: string[] = [];
       mutate((d) => {
         let anchor: Id | null = sel.primary === "lv" ? null : sel.primary;
         for (const n of nodes) {
@@ -347,7 +353,9 @@ export default function App() {
           else insertNode(d, n, anchor, "after");
           anchor = n.id;
         }
+        removed = normalizeForAslv(d);
       });
+      reportNormalized(removed);
       setSel({ primary: nodes[0].id, ids: nodes.map((n) => n.id) });
     } catch (e) {
       fail(e);
@@ -435,7 +443,6 @@ export default function App() {
         unit: b.unit,
         costGroup: b.costGroup,
         unitPriceSurchargePercent: b.unitPriceSurchargePercent ? D(b.unitPriceSurchargePercent.replace(",", ".")).toString() : undefined,
-        priceShares: b.priceShares,
         clearNotes: b.clearNotes,
         resetKind: b.resetKind,
       });
@@ -581,9 +588,9 @@ export default function App() {
               <button title={t("tool.newSubGroup")} disabled={!canStruct} onClick={() => newGroup(true)}><Icon name="subgroup" /></button>
               <button title={t("tool.newPosition")} disabled={!canStruct} onClick={newPosition}><Icon name="plus" /></button>
               <hr />
-              <button title={t("tool.newHint")} disabled={!canStruct} onClick={() => newText("hint")}><Icon name="info" /></button>
-              <button title={t("tool.newExecution")} disabled={!canStruct} onClick={() => newText("execution")}><Icon name="exec" /></button>
-              <button title={t("tool.newPreamble")} disabled={!canStruct} onClick={() => newText("preamble")}><Icon name="para" /></button>
+              <button title={formatSupports("newTexts") ? t("tool.newHint") : t("fmt.unsupported")} disabled={!canStruct || !formatSupports("newTexts")} onClick={() => newText("hint")}><Icon name="info" /></button>
+              <button title={formatSupports("newTexts") ? t("tool.newExecution") : t("fmt.unsupported")} disabled={!canStruct || !formatSupports("newTexts")} onClick={() => newText("execution")}><Icon name="exec" /></button>
+              <button title={formatSupports("newTexts") ? t("tool.newPreamble") : t("fmt.unsupported")} disabled={!canStruct || !formatSupports("newTexts")} onClick={() => newText("preamble")}><Icon name="para" /></button>
               <hr />
               <button title={t("edit.undo")} disabled={!docApi.canUndo} onClick={docApi.undo}><Icon name="undo" /></button>
               <button title={t("edit.redo")} disabled={!docApi.canRedo} onClick={docApi.redo}><Icon name="redo" /></button>

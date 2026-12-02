@@ -30,7 +30,7 @@ export function defaultSettings(): LvSettings {
 export function createLv(partial?: Partial<Pick<Lv, "meta" | "settings">>): Lv {
   const now = new Date().toISOString();
   return {
-    format: "ava-desk-lv",
+    format: "wonga-lv",
     formatVersion: 1,
     id: newId(),
     meta: {

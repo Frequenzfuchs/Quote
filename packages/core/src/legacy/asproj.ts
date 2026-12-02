@@ -17,7 +17,7 @@ export interface ProjectLvRef {
 }
 
 export interface Project {
-  format: "ava-desk-project";
+  format: "wonga-project";
   name: string;
   description: string;
   client: string;
@@ -49,7 +49,7 @@ export function readAsproj(data: string | Uint8Array): Project {
     return { fileName: attr(it, "FileName") ?? "", title: lp.get("Text1") ?? "", vatRate: lp.get("LVMwSt") ?? "", net: bp.get("GB") ?? "0", gross: bp.get("GBBrutto") ?? "0" };
   });
   return {
-    format: "ava-desk-project",
+    format: "wonga-project",
     name: p.get("ProjName") ?? "",
     description: p.get("ProjBez") ?? "",
     client: p.get("ProjAGAdr") ?? "",
@@ -79,7 +79,7 @@ function newProjLvItem(fileName: string, now: string): XNode {
 
 export function createProject(name: string): Project {
   const now = avaNow();
-  return { format: "ava-desk-project", name, description: "", client: "", author: "", vatRate: "19", currencySymbol: "€", lvs: [], createdAt: now, modifiedAt: now };
+  return { format: "wonga-project", name, description: "", client: "", author: "", vatRate: "19", currencySymbol: "€", lvs: [], createdAt: now, modifiedAt: now };
 }
 
 /** Updates the cached totals and title of one LV in the project (after saving that LV). */

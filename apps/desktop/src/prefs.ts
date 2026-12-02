@@ -2,7 +2,11 @@
  * App preferences (stored per user in localStorage) and the feature switch
  * between the full planner app and the reduced bidder module for suppliers.
  */
+import { formatSupports, type AslvFeature } from "@ava/core";
 import type { Lang } from "./i18n";
+
+export { formatSupports };
+export type { AslvFeature };
 
 export type Profile = "planner" | "bidder";
 
@@ -16,7 +20,7 @@ export interface Prefs {
   showNote: boolean;
 }
 
-const KEY = "ava-desk.prefs";
+const KEY = "wonga.prefs";
 
 export function loadPrefs(): Prefs {
   const def: Prefs = {

@@ -1,11 +1,11 @@
 [package]
-name = "ava-desk"
+name = "wonga"
 version = "0.1.0"
-description = "AVA Desk"
+description = "Wonga"
 edition = "2021"
 
 [lib]
-name = "ava_desk_lib"
+name = "wonga_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

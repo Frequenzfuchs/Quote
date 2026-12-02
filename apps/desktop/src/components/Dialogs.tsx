@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { checkLv, CURRENCY_PRESETS, D, parseDecimalInput, type Currency, type Id, type Lv, type PartialField } from "@ava/core";
 import { LANGUAGES, useI18n, type Lang } from "../i18n";
-import type { Prefs } from "../prefs";
+import { formatSupports, type Prefs } from "../prefs";
 
 export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode }) {
   const { t } = useI18n();
@@ -156,7 +156,7 @@ export function BulkDialog({ hasSelection, onClose, onApply }: { hasSelection: b
         </label>
         <label className="field">
           <span>{t("dlg.bulkShares")}</span>
-          <select value={b.priceShares === undefined ? "" : b.priceShares ? "set" : "rm"} onChange={(e) => setB({ ...b, priceShares: e.target.value === "" ? undefined : e.target.value === "set" })}>
+          <select disabled={!formatSupports("priceShares")} title={formatSupports("priceShares") ? undefined : t("fmt.unsupported")} value={b.priceShares === undefined ? "" : b.priceShares ? "set" : "rm"} onChange={(e) => setB({ ...b, priceShares: e.target.value === "" ? undefined : e.target.value === "set" })}>
             <option value="">{t("dlg.unchanged")}</option>
             <option value="set">{t("dlg.bulkSharesSet")}</option>
             <option value="rm">{t("dlg.bulkSharesRemove")}</option>
@@ -198,8 +198,8 @@ export function PartialImportDialog({ onClose, onPick }: { onClose: () => void; 
     <Modal title={t("dlg.partialTitle")} onClose={onClose} footer={<><button onClick={onClose}>{t("dlg.cancel")}</button><button className="primary" disabled={!f.length} onClick={() => onPick(f)}>{t("dlg.ok")}</button></>}>
       <p className="hint">{t("dlg.partialHint")}</p>
       {PARTIAL.map((k) => (
-        <label className="check" key={k}>
-          <input type="checkbox" checked={f.includes(k)} onChange={(e) => setF(e.target.checked ? [...f, k] : f.filter((x) => x !== k))} /> {t(PARTIAL_LABEL[k])}
+        <label className="check" key={k} title={k === "discount" && !formatSupports("discount") ? t("fmt.unsupported") : undefined}>
+          <input type="checkbox" disabled={k === "discount" && !formatSupports("discount")} checked={f.includes(k)} onChange={(e) => setF(e.target.checked ? [...f, k] : f.filter((x) => x !== k))} /> {t(PARTIAL_LABEL[k])}
         </label>
       ))}
     </Modal>

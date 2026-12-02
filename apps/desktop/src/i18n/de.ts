@@ -1,6 +1,6 @@
 /** German UI texts. Keys are shared by all languages; de is the reference. */
 const de = {
-  "app.title": "AVA Desk",
+  "app.title": "Wonga",
   "app.untitled": "Unbenanntes LV",
   "app.readOnly": "Schreibgeschützt",
   "app.lockedBy": "Gesperrt von {who}",
@@ -24,7 +24,8 @@ const de = {
   "project.netTotal": "Summe netto",
   "project.missingLv": "LV-Datei fehlt im Projekt.",
   "project.emptyZip": "Im Archiv ist kein AVAPLAN-LV.",
-  "dlg.aslvIssues": "Diese Inhalte kann AVAPLAN 2017 nicht speichern und gehen verloren:\n{list}\n\nTrotzdem speichern?",
+  "fmt.unsupported": "In AVAPLAN-2017-Format nicht verfügbar",
+  "fmt.normalized": "Nicht in AVAPLAN 2017 speicherbar, entfernt: {list}",
   "aslv.textsNotSupported": "neue Hinweistexte",
   "aslv.alternativesNotSupported": "Grund- und Alternativpositionen",
   "aslv.surchargeNotSupported": "Zuschlagspositionen",
@@ -55,7 +56,7 @@ const de = {
   "extras.check": "LV überprüfen …",
   "extras.convert": "Währung umrechnen …",
   "extras.settings": "Einstellungen …",
-  "help.about": "Über AVA Desk",
+  "help.about": "Über Wonga",
 
   "tab.lv": "Leistungsverzeichnis",
   "tab.bids": "Preisprüfung",

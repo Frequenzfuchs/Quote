@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AVA Desk",
+  "productName": "Wonga",
   "version": "0.1.0",
-  "identifier": "de.avadesk.app",
+  "identifier": "de.cheil.wonga",
   "build": {
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AVA Desk",
+        "title": "Wonga",
         "width": 1400,
         "height": 900,
         "minWidth": 1000,
@@ -29,7 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "AVA Desk",
+    "publisher": "Wonga",
     "category": "Business",
     "shortDescription": "AVA-Software für Bauausschreibungen",
     "icon": [
@@ -42,12 +42,21 @@
     "fileAssociations": [
       {
         "ext": [
-          "avalv"
+          "aslv"
         ],
-        "name": "AVA Desk LV",
-        "description": "AVA Desk Leistungsverzeichnis (Entwicklungsformat)",
+        "name": "AVAPLAN Leistungsverzeichnis",
+        "description": "AVAPLAN 2017 Leistungsverzeichnis",
         "role": "Editor",
-        "mimeType": "application/x-ava-desk-lv"
+        "mimeType": "application/x-aslv"
+      },
+      {
+        "ext": [
+          "asproj"
+        ],
+        "name": "AVAPLAN Projekt",
+        "description": "AVAPLAN 2017 Projekt",
+        "role": "Editor",
+        "mimeType": "application/x-asproj"
       }
     ],
     "macOS": {

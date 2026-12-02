@@ -1,4 +1,4 @@
-//! AVA Desk: native Hülle. Dateizugriff mit Sperrdatei und Sicherungsständen.
+//! Wonga: native Hülle. Dateizugriff mit Sperrdatei und Sicherungsständen.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -10,7 +10,7 @@ use tauri::{Manager, RunEvent};
 
 const MAX_BACKUPS: usize = 20;
 const LOCK_MAX_AGE_HOURS: i64 = 24;
-const BACKUP_DIR: &str = ".ava-backup";
+const BACKUP_DIR: &str = ".wonga-backup";
 
 // ---------- Datentypen ----------
 
@@ -136,7 +136,7 @@ fn backup_stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-/// Kopiert die bestehende Datei nach `<dir>/.ava-backup/<name>.<stamp>` und behält die neuesten `keep`.
+/// Kopiert die bestehende Datei nach `<dir>/.wonga-backup/<name>.<stamp>` und behält die neuesten `keep`.
 pub fn make_backup(path: &Path, stamp: &str, keep: usize) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
@@ -312,7 +312,7 @@ pub fn run() {
             app_info
         ])
         .build(tauri::generate_context!())
-        .expect("Fehler beim Start von AVA Desk");
+        .expect("Fehler beim Start von Wonga");
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {

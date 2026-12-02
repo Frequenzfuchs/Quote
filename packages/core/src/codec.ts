@@ -15,16 +15,16 @@ export interface LvCodec {
 }
 
 export const jsonCodec: LvCodec = {
-  id: "ava-desk-json",
+  id: "wonga-json",
   extensions: ["avalv"],
   canRead(data) {
     const s = typeof data === "string" ? data : new TextDecoder().decode(data.slice(0, 200));
-    return s.trimStart().startsWith("{") && s.includes('"ava-desk-lv"');
+    return s.trimStart().startsWith("{") && s.includes('"wonga-lv"');
   },
   read(data) {
     const s = typeof data === "string" ? data : new TextDecoder().decode(data);
     const lv = JSON.parse(s) as Lv;
-    if (lv.format !== "ava-desk-lv") throw new Error("error.unknownFormat");
+    if (lv.format !== "wonga-lv") throw new Error("error.unknownFormat");
     if (lv.formatVersion > 1) throw new Error("error.newerFormat");
     lv.bidders ??= [];
     lv.variables ??= {};

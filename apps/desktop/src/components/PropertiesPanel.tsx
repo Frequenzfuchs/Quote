@@ -4,6 +4,7 @@ import {
   type Discount, type GroupNode, type Lv, type LvTotals, type PositionKind, type PositionNode, type TextNode,
 } from "@ava/core";
 import { LANGUAGES, useI18n } from "../i18n";
+import { formatSupports } from "../prefs";
 import { LongTextEditor } from "./LongTextEditor";
 
 interface Props {
@@ -20,9 +21,9 @@ interface Props {
 
 /* ---------- small field helpers ---------- */
 
-function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+function Field({ label, children, wide, title }: { label: string; children: React.ReactNode; wide?: boolean; title?: string }) {
   return (
-    <label className={`field ${wide ? "wide" : ""}`}>
+    <label className={`field ${wide ? "wide" : ""}`} title={title}>
       <span>{label}</span>
       {children}
     </label>
@@ -62,9 +63,9 @@ function Num({ value, onChange, disabled, decimals }: { value: string | undefine
   return <input className="num" value={v} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />;
 }
 
-function Check({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+function Check({ label, checked, onChange, disabled, title }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
   return (
-    <label className="check">
+    <label className="check" title={title}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /> {label}
     </label>
   );
@@ -84,15 +85,17 @@ function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: string; d
 
 function DiscountFields({ value, onChange, disabled, decimals }: { value?: Discount; onChange: (d?: Discount) => void; disabled?: boolean; decimals: number }) {
   const { t } = useI18n();
+  const na = !formatSupports("discount");
+  disabled = disabled || na;
   return (
-    <>
+    <div className="contents" title={na ? t("fmt.unsupported") : undefined}>
       <Field label={t("f.discountPercent")}>
         <Num value={value?.percent} decimals={2} disabled={disabled} onChange={(v) => onChange(v ? { percent: v } : undefined)} />
       </Field>
       <Field label={t("f.discountAbsolute")}>
         <Num value={value?.absolute} decimals={decimals} disabled={disabled || !!value?.percent} onChange={(v) => onChange(v ? { absolute: v } : undefined)} />
       </Field>
-    </>
+    </div>
   );
 }
 
@@ -242,7 +245,7 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
                 </tbody>
               </table>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={!formatSupports("priceShares")} title={formatSupports("priceShares") ? undefined : t("fmt.unsupported")}>
               <legend>{t("f.priceShares")}</legend>
               {s.priceShareNames.map((n, i) => (
                 <div className="share-name" key={i}>
@@ -263,8 +266,8 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
         {tab === "prices" && (
           <>
             <DiscountFields value={lv.discount} decimals={s.currency.decimals} disabled={readOnly || !canEditSettings} onChange={(d) => update((x) => void (x.discount = d))} />
-            <Field label={t("f.skonto")}>
-              <Num value={lv.skontoPercent} decimals={2} disabled={readOnly || !canEditSettings} onChange={(v) => update((x) => void (x.skontoPercent = v))} />
+            <Field label={t("f.skonto")} title={formatSupports("discount") ? undefined : t("fmt.unsupported")}>
+              <Num value={lv.skontoPercent} decimals={2} disabled={readOnly || !canEditSettings || !formatSupports("discount")} onChange={(v) => update((x) => void (x.skontoPercent = v))} />
             </Field>
             <Totals lv={lv} totals={totals} />
           </>
@@ -362,7 +365,10 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
                 if (p.kind !== "alternative") p.alternativeTo = undefined;
                 if (p.kind === "surcharge") p.surchargePercent ??= "0";
               })}>
-                {KINDS.map((k) => <option key={k} value={k}>{t(`kind.${k}`)}</option>)}
+                {KINDS.map((k) => {
+                  const off = ((k === "base" || k === "alternative") && !formatSupports("alternatives")) || (k === "surcharge" && !formatSupports("surcharge"));
+                  return <option key={k} value={k} disabled={off && node.kind !== k} title={off ? t("fmt.unsupported") : undefined}>{t(`kind.${k}`)}</option>;
+                })}
               </select>
             </Field>
             {node.kind === "alternative" && (
@@ -378,9 +384,9 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
                 <Num value={node.surchargePercent} decimals={2} disabled={ro} onChange={(v) => set((p) => void (p.surchargePercent = v ?? "0"))} />
               </Field>
             )}
-            <Check label={t("f.surcharged")} checked={node.surcharged} disabled={ro || node.kind === "surcharge"} onChange={(v) => set((p) => void (p.surcharged = v))} />
+            <Check label={t("f.surcharged")} checked={node.surcharged} title={formatSupports("surcharge") ? undefined : t("fmt.unsupported")} disabled={ro || node.kind === "surcharge" || !formatSupports("surcharge")} onChange={(v) => set((p) => void (p.surcharged = v))} />
             <Check label={t("f.freeQuantity")} checked={node.freeQuantity} disabled={ro} onChange={(v) => set((p) => void (p.freeQuantity = v))} />
-            <Check label={t("f.omitted")} checked={node.omitted} disabled={ro} onChange={(v) => set((p) => void (p.omitted = v))} />
+            <Check label={t("f.omitted")} checked={node.omitted} title={formatSupports("omitted") ? undefined : t("fmt.unsupported")} disabled={ro || !formatSupports("omitted")} onChange={(v) => set((p) => void (p.omitted = v))} />
             <Check label={t("f.keepWithPrevious")} checked={!!node.keepWithPrevious} disabled={ro} onChange={(v) => set((p) => void (p.keepWithPrevious = v))} />
             <Field label={t("f.costGroup")}>
               <Text value={node.costGroup} disabled={ro} onChange={(v) => set((p) => void (p.costGroup = v))} />
@@ -415,7 +421,7 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
                 <Num value={node.unitPrice} decimals={s.unitPriceDecimals} disabled={roPrice || !!node.priceShares || node.kind === "surcharge"} onChange={(v) => set((p) => void (p.unitPrice = v ?? "0"))} />
               </Field>
             </div>
-            <Check label={t("f.useShares")} checked={!!node.priceShares} disabled={roPrice} onChange={(v) => set((p) => void (p.priceShares = v ? splitShares(p.unitPrice, s.priceShareNames.map(() => "1"), s.unitPriceDecimals) : null))} />
+            <Check label={t("f.useShares")} checked={!!node.priceShares} title={formatSupports("priceShares") ? undefined : t("fmt.unsupported")} disabled={roPrice || !formatSupports("priceShares")} onChange={(v) => set((p) => void (p.priceShares = v ? splitShares(p.unitPrice, s.priceShareNames.map(() => "1"), s.unitPriceDecimals) : null))} />
             {node.priceShares && (
               <div className="shares">
                 {s.priceShareNames.map((nm, i) => (
