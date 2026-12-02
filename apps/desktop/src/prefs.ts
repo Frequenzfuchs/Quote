@@ -4,6 +4,7 @@
  */
 import { formatSupports, type AslvFeature } from "@ava/core";
 import type { Lang } from "./i18n";
+import { normalizeLayout, type Layout } from "./layout";
 
 export { formatSupports };
 export type { AslvFeature };
@@ -15,9 +16,10 @@ export interface Prefs {
   profile: Profile;
   enterMovesDown: boolean;
   stripPasteFormatting: boolean;
-  showProperties: boolean;
-  showCostGroup: boolean;
-  showNote: boolean;
+  layout: Layout;
+  /** User-saved named views. */
+  views: Record<string, Layout>;
+  activeView: string | null;
 }
 
 const KEY = "wonga.prefs";
@@ -28,12 +30,16 @@ export function loadPrefs(): Prefs {
     profile: (import.meta.env.VITE_PROFILE as Profile) || "planner",
     enterMovesDown: true,
     stripPasteFormatting: true,
-    showProperties: true,
-    showCostGroup: true,
-    showNote: false,
+    layout: normalizeLayout(undefined),
+    views: {},
+    activeView: null,
   };
   try {
-    return { ...def, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const views: Record<string, Layout> = {};
+    for (const [k, v] of Object.entries(raw.views ?? {})) views[k] = normalizeLayout(v as Layout);
+    const { showProperties, showCostGroup, showNote, ...rest } = raw;
+    return { ...def, ...rest, views, layout: normalizeLayout(raw.layout, { showProperties, showCostGroup, showNote }) };
   } catch {
     return def;
   }

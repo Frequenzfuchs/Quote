@@ -4,6 +4,7 @@ import {
   type Discount, type GroupNode, type Lv, type LvTotals, type PositionKind, type PositionNode, type TextNode,
 } from "@ava/core";
 import { LANGUAGES, useI18n } from "../i18n";
+import { useLayout } from "../layout";
 import { formatSupports } from "../prefs";
 import { LongTextEditor } from "./LongTextEditor";
 
@@ -71,15 +72,33 @@ function Check({ label, checked, onChange, disabled, title }: { label: string; c
   );
 }
 
-function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: string; disabled?: boolean }[]; active: string; onChange: (id: string) => void }) {
+function Section({ scope, id, label, disabled, children }: { scope: string; id: string; label: string; disabled?: boolean; children: React.ReactNode }) {
+  const L = useLayout();
+  const order = L.sectionOrder(scope);
+  const idx = order.indexOf(id);
+  const open = !disabled && !L.isCollapsed(scope, id);
+  const [over, setOver] = useState(false);
   return (
-    <div className="prop-tabs">
-      {tabs.map((t) => (
-        <button key={t.id} className={active === t.id ? "on" : ""} disabled={t.disabled} onClick={() => onChange(t.id)}>
-          {t.label}
-        </button>
-      ))}
-    </div>
+    <section className={`psec ${open ? "open" : ""} ${disabled ? "off" : ""} ${over ? "drag-over" : ""}`} style={{ order: idx < 0 ? 99 : idx }} data-sec={id}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-wonga-sec")) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        const from = e.dataTransfer.getData("application/x-wonga-sec");
+        if (!from || from === id) return;
+        e.preventDefault();
+        const next = order.filter((x) => x !== from);
+        next.splice(next.indexOf(id), 0, from);
+        L.setSectionOrder(scope, next);
+      }}>
+      <header className="psec-head" draggable onDragStart={(e) => { e.dataTransfer.setData("application/x-wonga-sec", id); e.dataTransfer.effectAllowed = "move"; }}
+        onClick={() => !disabled && L.toggleSection(scope, id)} title={disabled ? L.unsupportedTitle : undefined}>
+        <span className="grip" aria-hidden>⋮⋮</span>
+        <span className={`twisty ${open ? "open" : ""}`}>▸</span>
+        <span className="psec-label">{label}</span>
+      </header>
+      {open && <div className="psec-body">{children}</div>}
+    </section>
   );
 }
 
@@ -131,7 +150,6 @@ function Totals({ lv, totals }: { lv: Lv; totals: LvTotals }) {
 
 function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
   const { t } = useI18n();
-  const [tab, setTab] = useState("general");
   const ro = readOnly || !canEditSettings;
   const m = lv.meta;
   const s = lv.settings;
@@ -144,9 +162,8 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
   return (
     <div className="props">
       <div className="props-head">{t("node.lv")}</div>
-      <Tabs active={tab} onChange={setTab} tabs={[{ id: "general", label: t("props.general") }, { id: "more", label: t("props.more") }, { id: "settings", label: t("props.settings") }, { id: "prices", label: t("props.prices") }]} />
       <div className="props-body">
-        {tab === "general" && (
+        <Section scope="lv" id="general" label={t("props.general")}>
           <>
             {metaField("projectName")}
             {metaField("lvName")}
@@ -159,8 +176,8 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
             {metaField("executionStart", "date")}
             {metaField("executionEnd", "date")}
           </>
-        )}
-        {tab === "more" && (
+        </Section>
+        <Section scope="lv" id="more" label={t("props.more")}>
           <>
             {metaField("client")}
             {metaField("author")}
@@ -169,8 +186,8 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
               <Text value={m.remark} onChange={setMeta("remark")} disabled={ro} multiline />
             </Field>
           </>
-        )}
-        {tab === "settings" && (
+        </Section>
+        <Section scope="lv" id="settings" label={t("props.settings")}>
           <>
             <fieldset>
               <legend>{t("f.currency")}</legend>
@@ -262,8 +279,8 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
               })}>+ {t("f.addShare")}</button>
             </fieldset>
           </>
-        )}
-        {tab === "prices" && (
+        </Section>
+        <Section scope="lv" id="prices" label={t("props.prices")}>
           <>
             <DiscountFields value={lv.discount} decimals={s.currency.decimals} disabled={readOnly || !canEditSettings} onChange={(d) => update((x) => void (x.discount = d))} />
             <Field label={t("f.skonto")} title={formatSupports("discount") ? undefined : t("fmt.unsupported")}>
@@ -271,7 +288,7 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
             </Field>
             <Totals lv={lv} totals={totals} />
           </>
-        )}
+        </Section>
       </div>
     </div>
   );
@@ -334,7 +351,6 @@ const KINDS: PositionKind[] = ["normal", "contingent", "contingentWithTotal", "b
 
 function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, canEditPrices, stripPaste }: Props & { node: PositionNode }) {
   const { t, locale } = useI18n();
-  const [tab, setTab] = useState("texts");
   const s = lv.settings;
   const ro = readOnly || !canEditStructure;
   const roPrice = readOnly || !canEditPrices || !!s.displayCurrency;
@@ -346,15 +362,8 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
   return (
     <div className="props">
       <div className="props-head">{t("node.position")} {node.oz}</div>
-      <Tabs active={tab} onChange={setTab} tabs={[
-        { id: "general", label: t("props.general") },
-        { id: "texts", label: t("props.texts") },
-        { id: "prices", label: t("props.prices") },
-        { id: "qty", label: t("props.quantity"), disabled: true },
-        { id: "note", label: t("props.note") },
-      ]} />
       <div className="props-body">
-        {tab === "general" && (
+        <Section scope="pos" id="general" label={t("props.general")}>
           <>
             <Field label="OZ">
               <Text value={node.oz} disabled={ro} onChange={(v) => set((p) => void (p.oz = v))} />
@@ -392,8 +401,8 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
               <Text value={node.costGroup} disabled={ro} onChange={(v) => set((p) => void (p.costGroup = v))} />
             </Field>
           </>
-        )}
-        {tab === "texts" && (
+        </Section>
+        <Section scope="pos" id="texts" label={t("props.texts")}>
           <>
             <Field label={t("f.shortText")} wide>
               <Text value={node.shortText} disabled={ro} onChange={(v) => set((p) => void (p.shortText = v))} />
@@ -407,8 +416,8 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
               onFirstLine={(txt) => set((p) => void (p.shortText = txt.slice(0, 70)))}
             />
           </>
-        )}
-        {tab === "prices" && (
+        </Section>
+        <Section scope="pos" id="prices" label={t("props.prices")}>
           <>
             <div className="row3">
               <Field label={t("col.quantity")}>
@@ -442,12 +451,13 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
               <div className="sum-row strong"><span>{t("sum.net")}</span><span>{formatMoney(tt?.net, s.currency, locale)}</span></div>
             </div>
           </>
-        )}
-        {tab === "note" && (
+        </Section>
+        <Section scope="pos" id="qty" label={t("props.quantity")} disabled>{null}</Section>
+        <Section scope="pos" id="note" label={t("props.note")}>
           <Field label={t("f.note")} wide>
             <Text value={node.note} disabled={readOnly} multiline onChange={(v) => set((p) => void (p.note = v))} />
           </Field>
-        )}
+        </Section>
       </div>
     </div>
   );

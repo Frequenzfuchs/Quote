@@ -8,6 +8,7 @@ import {
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
 import { can, formatSupports, loadPrefs, savePrefs, type Prefs } from "./prefs";
+import { clamp, defaultLayout, LayoutContext, normalizeLayout, presetViews, type Layout, type LayoutApi } from "./layout";
 import { unzipSync } from "fflate";
 import {
   appInfo, baseName, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes,
@@ -55,11 +56,78 @@ function Menu({ label, items }: { label: string; items: MenuItem[] }) {
   );
 }
 
+/** Drag handle between panels. Reports the pixel delta since drag start. */
+function Splitter({ dir, onDrag, onEnd, title }: { dir: "x" | "y"; onDrag: (delta: number) => void; onEnd: () => void; title?: string }) {
+  return (
+    <div
+      className={`splitter splitter-${dir}`}
+      role="separator"
+      title={title}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        const start = dir === "x" ? e.clientX : e.clientY;
+        const move = (ev: PointerEvent) => onDrag((dir === "x" ? ev.clientX : ev.clientY) - start);
+        const up = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          document.body.classList.remove(`resizing-${dir}`);
+          onEnd();
+        };
+        document.body.classList.add(`resizing-${dir}`);
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+      }}
+    />
+  );
+}
+
 export default function App() {
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const setPrefs = (p: Prefs) => { setPrefsState(p); savePrefs(p); };
+  const L = prefs.layout;
+  /** Change the layout; leaves the active named view (the view is now modified). */
+  const setLayout = (patch: Partial<Layout>, persist = true) => {
+    setPrefsState((cur) => {
+      const next = { ...cur, layout: { ...cur.layout, ...patch } };
+      if (persist) savePrefs(next);
+      return next;
+    });
+  };
+  const [drag, setDrag] = useState<{ key: "projectWidth" | "propsWidth" | "propsHeight"; base: number } | null>(null);
+  const dragTo = (key: "projectWidth" | "propsWidth" | "propsHeight", delta: number, sign: 1 | -1) => {
+    const base = drag?.key === key ? drag.base : L[key];
+    if (drag?.key !== key) setDrag({ key, base });
+    const lim = key === "projectWidth" ? [160, 520] : key === "propsWidth" ? [260, Math.max(300, window.innerWidth - 600)] : [140, Math.max(160, window.innerHeight - 260)];
+    setLayout({ [key]: clamp(base + sign * delta, lim[0], lim[1]) }, false);
+  };
+  const endDrag = () => { setDrag(null); setPrefsState((cur) => { savePrefs(cur); return cur; }); };
+  const builtinViews = useMemo(() => presetViews(), []);
+  const applyView = (name: string, l: Layout) => setPrefs({ ...prefs, layout: normalizeLayout(structuredClone(l)), activeView: name });
+  const saveViewAs = () => {
+    const name = window.prompt(i18nName("view.saveAsPrompt"), prefs.activeView && !builtinViews[prefs.activeView] ? prefs.activeView : "")?.trim();
+    if (!name) return;
+    setPrefs({ ...prefs, views: { ...prefs.views, [name]: structuredClone(prefs.layout) }, activeView: name });
+  };
+  const deleteView = () => {
+    const n = prefs.activeView;
+    if (!n || !prefs.views[n]) return;
+    const views = { ...prefs.views };
+    delete views[n];
+    setPrefs({ ...prefs, views, activeView: null });
+  };
+  const layoutApi: LayoutApi = {
+    sectionOrder: (scope) => L.sections[scope] ?? [],
+    isCollapsed: (scope, id) => L.collapsed.includes(`${scope}:${id}`),
+    toggleSection: (scope, id) => {
+      const k = `${scope}:${id}`;
+      setLayout({ collapsed: L.collapsed.includes(k) ? L.collapsed.filter((x) => x !== k) : [...L.collapsed, k] });
+    },
+    setSectionOrder: (scope, order) => setLayout({ sections: { ...L.sections, [scope]: order } }),
+    unsupportedTitle: "",
+  };
   const i18n = useMemo(() => translator(prefs.lang), [prefs.lang]);
   const { t, locale } = i18n;
+  const i18nName = (k: string) => t(k);
   const docApi = useDocument();
   const { doc, totals, update } = docApi;
   const lv = doc.lv;
@@ -70,6 +138,7 @@ export default function App() {
   const [version, setVersion] = useState("0.1.0");
   const [proj, setProj] = useState<ProjectState | null>(null);
 
+  layoutApi.unsupportedTitle = t("fmt.unsupported");
   const P = prefs.profile;
   const canStruct = can(P, "editStructure") && !doc.readOnly;
   const canPrices = can(P, "editPrices") && !doc.readOnly;
@@ -513,12 +582,26 @@ export default function App() {
     {
       label: t("menu.view"),
       items: [
-        { label: t("view.properties"), checked: prefs.showProperties, action: () => setPrefs({ ...prefs, showProperties: !prefs.showProperties }) },
-        { label: t("view.columns.costGroup"), checked: prefs.showCostGroup, action: () => setPrefs({ ...prefs, showCostGroup: !prefs.showCostGroup }) },
-        { label: t("view.columns.note"), checked: prefs.showNote, action: () => setPrefs({ ...prefs, showNote: !prefs.showNote }) },
+        { label: t("view.toolbar"), checked: L.toolbar, action: () => setLayout({ toolbar: !L.toolbar }) },
+        { label: t("view.projectPanel"), checked: L.project && !!proj, disabled: !proj, action: () => setLayout({ project: !L.project }) },
+        { label: t("view.properties"), checked: L.props, action: () => setLayout({ props: !L.props }) },
+        { label: t("view.dockRight"), checked: L.propsDock === "right", disabled: !L.props, action: () => setLayout({ propsDock: "right" }) },
+        { label: t("view.dockBottom"), checked: L.propsDock === "bottom", disabled: !L.props, action: () => setLayout({ propsDock: "bottom" }) },
+        { label: t("view.compact"), checked: L.density === "compact", action: () => setLayout({ density: L.density === "compact" ? "normal" : "compact" }) },
+        "sep",
+        { label: t("view.columns.costGroup"), checked: L.columns.find((c) => c.id === "costGroup")?.visible, action: () => setLayout({ columns: L.columns.map((c) => (c.id === "costGroup" ? { ...c, visible: !c.visible } : c)) }) },
+        { label: t("view.columns.note"), checked: L.columns.find((c) => c.id === "note")?.visible, action: () => setLayout({ columns: L.columns.map((c) => (c.id === "note" ? { ...c, visible: !c.visible } : c)) }) },
         "sep",
         { label: t("view.expandAll"), action: () => setCollapsed(new Set()), disabled: !has },
         { label: t("view.collapseAll"), action: () => setCollapsed(new Set(allGroupIds())), disabled: !has },
+        "sep",
+        { label: t("view.preset.calc"), checked: prefs.activeView === "calc", action: () => applyView("calc", builtinViews.calc) },
+        { label: t("view.preset.compact"), checked: prefs.activeView === "compact", action: () => applyView("compact", builtinViews.compact) },
+        ...Object.entries(prefs.views).map(([name, l]) => ({ label: name, checked: prefs.activeView === name, action: () => applyView(name, l) })),
+        { label: t("view.saveAs"), action: saveViewAs },
+        { label: t("view.deleteView"), action: deleteView, disabled: !prefs.activeView || !prefs.views[prefs.activeView] },
+        "sep",
+        { label: t("view.reset"), action: () => setPrefs({ ...prefs, layout: defaultLayout(), activeView: null }) },
       ],
     },
     {
@@ -547,9 +630,10 @@ export default function App() {
 
   return (
     <I18nContext.Provider value={i18n}>
-      <div className={`app profile-${P}`}>
+    <LayoutContext.Provider value={layoutApi}>
+      <div className={`app profile-${P} density-${L.density}`}>
         <header className="menubar">
-          <div className="brand">AVA<span>Desk</span></div>
+          <div className="brand">wonga</div>
           {menus.map((m) => <Menu key={m.label} label={m.label} items={m.items} />)}
           <div className="spacer" />
           {P === "bidder" && <span className="pill bidder">{t("app.bidderMode")}</span>}
@@ -570,7 +654,7 @@ export default function App() {
         {!lv ? (
           <div className="empty">
             <div className="empty-card">
-              <h1>AVA<span>Desk</span></h1>
+              <h1>wonga</h1>
               <p>{t("dlg.aboutText", { v: version })}</p>
               <div className="empty-actions">
                 <button className="primary" onClick={fileNew} disabled={!can(P, "editStructure")}>{t("file.new")}</button>
@@ -583,7 +667,7 @@ export default function App() {
           </div>
         ) : (
           <div className="workspace">
-            <aside className="toolbar">
+            {L.toolbar && <aside className="toolbar">
               <button title={t("tool.newGroup")} disabled={!canStruct} onClick={() => newGroup(false)}><Icon name="group" /></button>
               <button title={t("tool.newSubGroup")} disabled={!canStruct} onClick={() => newGroup(true)}><Icon name="subgroup" /></button>
               <button title={t("tool.newPosition")} disabled={!canStruct} onClick={newPosition}><Icon name="plus" /></button>
@@ -599,10 +683,10 @@ export default function App() {
               <button title={t("edit.renumber")} disabled={!canStruct} onClick={() => doRenumber(false)}><Icon name="renumber" /></button>
               <button title={t("edit.bulk")} disabled={!canStruct} onClick={() => setDialog("bulk")}><Icon name="gear" /></button>
               <button title={t("extras.check")} onClick={() => setDialog("check")}><Icon name="check" /></button>
-            </aside>
+            </aside>}
 
-            {proj && (
-              <nav className="project-panel">
+            {proj && L.project && (
+              <nav className="project-panel" style={{ width: L.projectWidth }}>
                 <div className="pp-head" title={proj.project.description}>
                   <small>{t("project.title")}</small>
                   <b>{proj.project.name || "-"}</b>
@@ -621,6 +705,8 @@ export default function App() {
                 </div>
               </nav>
             )}
+            {proj && L.project && <Splitter dir="x" title={t("view.dragResize")} onDrag={(d) => dragTo("projectWidth", d, 1)} onEnd={endDrag} />}
+            <div className={`main-area dock-${L.propsDock}`}>
             <main className="center">
               {totals && (
                 <LvTable
@@ -630,22 +716,27 @@ export default function App() {
                   onSelect={setSel}
                   collapsed={collapsed}
                   onToggle={(id) => setCollapsed((c) => { const n = new Set(c); n.has(id) ? n.delete(id) : n.add(id); return n; })}
-                  showCostGroup={prefs.showCostGroup}
-                  showNote={prefs.showNote}
+                  columns={L.columns}
+                  onColumnsChange={(columns) => setLayout({ columns })}
+                  compact={L.density === "compact"}
                   enterMovesDown={prefs.enterMovesDown}
                   canEditStructure={canStruct}
                   canEditPrices={canPrices}
                   onEdit={onEdit}
                   onMove={(ids, anchor, mode) => mutate((d) => moveNodes(d, ids, anchor, mode))}
-                  onOpenProperties={() => setPrefs({ ...prefs, showProperties: true })}
+                  onOpenProperties={() => setLayout({ props: true })}
                   onKey={onKey}
                   onError={(m) => fail(new Error(m))}
                 />
               )}
             </main>
 
-            {prefs.showProperties && totals && (
-              <aside className="properties">
+            {L.props && totals && (
+              <Splitter dir={L.propsDock === "right" ? "x" : "y"} title={t("view.dragResize")}
+                onDrag={(d) => (L.propsDock === "right" ? dragTo("propsWidth", d, -1) : dragTo("propsHeight", d, -1))} onEnd={endDrag} />
+            )}
+            {L.props && totals && (
+              <aside className="properties" style={L.propsDock === "right" ? { width: L.propsWidth } : { height: L.propsHeight }}>
                 <PropertiesPanel
                   lv={lv}
                   totals={totals}
@@ -659,6 +750,7 @@ export default function App() {
                 />
               </aside>
             )}
+            </div>
           </div>
         )}
 
@@ -729,6 +821,7 @@ export default function App() {
           </Modal>
         )}
       </div>
+    </LayoutContext.Provider>
     </I18nContext.Provider>
   );
 }

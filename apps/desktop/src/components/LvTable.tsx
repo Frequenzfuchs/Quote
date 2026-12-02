@@ -4,8 +4,8 @@ import {
 } from "@ava/core";
 import { useI18n } from "../i18n";
 import type { Selection } from "../store";
+import { DEFAULT_COLUMNS, type Col, type ColPref } from "../layout";
 
-type Col = "oz" | "shortText" | "quantity" | "unit" | "unitPrice" | "total" | "costGroup" | "note";
 
 interface Row {
   node: LvNode | null; // null = LV root
@@ -19,8 +19,9 @@ interface Props {
   onSelect: (s: Selection) => void;
   collapsed: Set<Id>;
   onToggle: (id: Id) => void;
-  showCostGroup: boolean;
-  showNote: boolean;
+  columns: ColPref[];
+  onColumnsChange: (c: ColPref[]) => void;
+  compact?: boolean;
   enterMovesDown: boolean;
   canEditStructure: boolean;
   canEditPrices: boolean;
@@ -52,6 +53,7 @@ export function LvTable(p: Props) {
   };
   const [dragOver, setDragOver] = useState<Id | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
 
   const rows = useMemo(() => {
     const out: Row[] = [{ node: null, depth: -1 }];
@@ -65,7 +67,51 @@ export function LvTable(p: Props) {
     return out;
   }, [lv, p.collapsed]);
 
-  const cols: Col[] = ["oz", "shortText", "quantity", "unit", "unitPrice", "total", ...(p.showCostGroup ? (["costGroup"] as Col[]) : []), ...(p.showNote ? (["note"] as Col[]) : [])];
+  const visible = p.columns.filter((c) => c.visible);
+  const cols: Col[] = visible.map((c) => c.id);
+  // Short text stretches to fill the width; all other columns keep their pixel width.
+  const template = visible.map((c) => (c.id === "shortText" ? `minmax(${c.width}px, 1fr)` : `${c.width}px`)).join(" ");
+  const [menu, setMenu] = useState<{ x: number; y: number; col: Col } | null>(null);
+  const [colOver, setColOver] = useState<Col | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("click", close);
+    window.addEventListener("blur", close);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("blur", close); };
+  }, [menu]);
+
+  const setCol = (id: Col, patch: Partial<ColPref>) => p.onColumnsChange(p.columns.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  const moveCol = (from: Col, to: Col) => {
+    if (from === to) return;
+    const next = p.columns.filter((c) => c.id !== from);
+    const i = next.findIndex((c) => c.id === to);
+    const fromIdx = p.columns.findIndex((c) => c.id === from);
+    const toIdx = p.columns.findIndex((c) => c.id === to);
+    next.splice(fromIdx < toIdx ? i + 1 : i, 0, p.columns[fromIdx]);
+    p.onColumnsChange(next);
+  };
+  const startResize = (e: React.PointerEvent, c: ColPref) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    const w0 = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect().width;
+    const head = e.currentTarget.closest(".lv-table") as HTMLElement;
+    let w = c.width;
+    const onMove = (ev: PointerEvent) => {
+      w = Math.max(40, Math.min(1200, Math.round(w0 + ev.clientX - x0)));
+      head.style.setProperty("--cols", visible.map((v) => (v.id === c.id ? (v.id === "shortText" ? `minmax(${w}px, 1fr)` : `${w}px`) : v.id === "shortText" ? `minmax(${v.width}px, 1fr)` : `${v.width}px`)).join(" "));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("resizing-col");
+      setCol(c.id, { width: w });
+    };
+    document.body.classList.add("resizing-col");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const money = (v: string | null | undefined, decimals: number) => {
     if (v === null || v === undefined) return "";
@@ -289,13 +335,34 @@ export function LvTable(p: Props) {
   };
 
   return (
-    <div className="lv-table">
-      <div className="lv-head">
-        {cols.map((c) => (
-          <div key={c} className={`c c-${c}`}>{t(`col.${c}`)}{(c === "unitPrice" || c === "total") && ` [${disp ? disp.symbol : s.currency.symbol}]`}</div>
+    <div className={`lv-table ${p.compact ? "compact" : ""}`} style={{ "--cols": template } as React.CSSProperties}>
+      <div className="lv-head" ref={headRef} onContextMenu={(e) => { e.preventDefault(); const c = (e.target as HTMLElement).closest("[data-col]")?.getAttribute("data-col") as Col | null; setMenu({ x: e.clientX, y: e.clientY, col: c ?? "oz" }); }}>
+        {visible.map((c) => (
+          <div key={c.id} data-col={c.id} className={`c c-${c.id} ${colOver === c.id ? "col-over" : ""}`} draggable
+            title={t("col.dragHint")}
+            onDragStart={(e) => { e.dataTransfer.setData("application/x-wonga-col", c.id); e.dataTransfer.effectAllowed = "move"; }}
+            onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-wonga-col")) { e.preventDefault(); setColOver(c.id); } }}
+            onDragLeave={() => setColOver(null)}
+            onDrop={(e) => { setColOver(null); const from = e.dataTransfer.getData("application/x-wonga-col") as Col; if (from) { e.preventDefault(); moveCol(from, c.id); } }}>
+            <span className="h-label">{t(`col.${c.id}`)}{(c.id === "unitPrice" || c.id === "total") && ` [${disp ? disp.symbol : s.currency.symbol}]`}</span>
+            <span className="col-resize" onPointerDown={(e) => startResize(e, c)} onClick={(e) => e.stopPropagation()} onDoubleClick={() => setCol(c.id, { width: DEFAULT_COLUMNS.find((d) => d.id === c.id)!.width })} />
+          </div>
         ))}
       </div>
-      <div className="lv-body" tabIndex={0} ref={bodyRef} onKeyDown={onBodyKey}>
+      {menu && (
+        <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+          <button disabled={menu.col === "shortText" || visible.length <= 1} onClick={() => { setCol(menu.col, { visible: false }); setMenu(null); }}>{t("col.hide", { col: t(`col.${menu.col}`) })}</button>
+          <hr />
+          {p.columns.map((c) => (
+            <button key={c.id} disabled={c.id === "shortText"} onClick={() => setCol(c.id, { visible: !c.visible })}>
+              <span className="mi-check">{c.visible ? "✓" : ""}</span>{t(`col.long.${c.id}`)}
+            </button>
+          ))}
+          <hr />
+          <button onClick={() => { p.onColumnsChange(DEFAULT_COLUMNS.map((c) => ({ ...c }))); setMenu(null); }}>{t("col.reset")}</button>
+        </div>
+      )}
+      <div className="lv-body" tabIndex={0} ref={bodyRef} onKeyDown={onBodyKey} onScroll={(e) => { if (headRef.current) headRef.current.scrollLeft = e.currentTarget.scrollLeft; }}>
         {rows.map((r) => {
           const n = r.node;
           const id = n ? n.id : "lv";
