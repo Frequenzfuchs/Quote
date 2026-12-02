@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CURRENCY_PRESETS } from "@ava/core";
+import { CurrencyInput } from "./CurrencyInput";
 import { useI18n } from "../i18n";
 import { Modal } from "./Dialogs";
 import { lvFileName, projectFileBase, projectFileName, type ProjectMaster } from "../coreBridge";
@@ -78,9 +78,7 @@ function MasterFields({ m, set, step, contact, setContact }: { m: ProjectMaster;
       </label>
       <label className="field" title={t("tip.wiz.currency")}>
         <span>{t("wiz.currency")}</span>
-        <select value={m.currency} onChange={(e) => set({ currency: e.target.value })}>
-          {CURRENCY_PRESETS.map((c) => <option key={c.code} value={c.code}>{c.code} ({c.symbol})</option>)}
-        </select>
+        <CurrencyInput value={m.currency ?? ""} immediate title={t("tip.wiz.currency")} onChange={(v) => set({ currency: v })} />
       </label>
     </div>
   );
@@ -93,7 +91,7 @@ export function ProjectWizard({ defaultCreator, onClose, onFinish, initial }: { 
   const [step, setStep] = useState(1);
   const [m, setM] = useState<ProjectMaster>({
     client: initial?.client ?? "", clientAddress: initial?.clientAddress ?? "", project: initial?.project ?? "", description: "",
-    creator: initial?.creator || defaultCreator, vatRate: initial?.vatRate || "19", currency: initial?.currency || "EUR", date: new Date(),
+    creator: initial?.creator || defaultCreator, vatRate: initial?.vatRate || "19", currency: initial?.currency ?? "€", date: new Date(),
   });
   const [contact, setContact] = useState("");
   const [lvs, setLvs] = useState<string[]>(initial?.lvNames?.length ? initial.lvNames : ["LV 1"]);

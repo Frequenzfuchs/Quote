@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CURRENCY_PRESETS, D, formatNumber, parseDecimalInput, type Project } from "@ava/core";
 import { useI18n } from "../i18n";
+import { CurrencyInput } from "./CurrencyInput";
 import { Modal } from "./Dialogs";
 
 export interface BudgetForm {
@@ -8,6 +9,7 @@ export interface BudgetForm {
   /** Per LV file name; only used with a project. */
   include: Record<string, boolean>;
   language: "en" | "de";
+  /** Free currency text ("€", "GBP", "Eimer"); older sidecars hold an ISO code. */
   currencyCode: string;
   foreign: { code: string; rate: string } | null;
   client: string;
@@ -29,7 +31,8 @@ export function initialBudgetForm(project: Project | null, lvCurrency: string, f
     layout: b.layout ?? "international",
     include,
     language: b.language ?? "en",
-    currencyCode: b.currencyCode ?? lvCurrency,
+    // Older sidecars store an ISO code ("EUR"): show its symbol, the field is free text now.
+    currencyCode: b.currencyCode !== undefined ? CURRENCY_PRESETS.find((c) => c.code === b.currencyCode)?.symbol ?? b.currencyCode : lvCurrency,
     foreign: b.foreignCurrency ? { code: b.foreignCurrency.code, rate: String(b.foreignCurrency.rate) } : null,
     client: b.client ?? (project?.client || fallback.client),
     creator: b.creator ?? (project?.author || fallback.creator),
@@ -101,20 +104,16 @@ export function BudgetDialog({ project, initial, onClose, onExport }: {
           <input value={f.creator} onChange={(e) => set("creator", e.target.value)} />
         </label>
         <label className="field"><span>{t("budget.currency")}</span>
-          <select value={f.currencyCode} onChange={(e) => set("currencyCode", e.target.value)}>
-            {CURRENCY_PRESETS.map((c) => <option key={c.code} value={c.code}>{c.code} ({c.symbol})</option>)}
-          </select>
+          <CurrencyInput value={f.currencyCode} immediate onChange={(v) => set("currencyCode", v)} />
         </label>
         <label className="field"><span>{t("budget.vat")}</span>
           <input className="num" value={f.vatRate} onChange={(e) => set("vatRate", e.target.value)} />
         </label>
         <div className="field">
-          <label className="check"><input type="checkbox" checked={!!f.foreign} onChange={(e) => set("foreign", e.target.checked ? { code: CURRENCY_PRESETS.find((c) => c.code !== f.currencyCode)?.code ?? "USD", rate: "1" } : null)} /> {t("budget.foreign")}</label>
+          <label className="check"><input type="checkbox" checked={!!f.foreign} onChange={(e) => set("foreign", e.target.checked ? { code: CURRENCY_PRESETS.find((c) => c.symbol !== f.currencyCode && c.code !== f.currencyCode)?.symbol ?? "$", rate: "1" } : null)} /> {t("budget.foreign")}</label>
           {f.foreign && (
             <div className="row3">
-              <select value={f.foreign.code} onChange={(e) => set("foreign", { ...f.foreign!, code: e.target.value })}>
-                {CURRENCY_PRESETS.filter((c) => c.code !== f.currencyCode).map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
-              </select>
+              <CurrencyInput value={f.foreign.code} immediate onChange={(v) => set("foreign", { ...f.foreign!, code: v })} />
               <input className="num" value={f.foreign.rate} title={t("budget.rateHint", { from: f.currencyCode, to: f.foreign.code })} onChange={(e) => set("foreign", { ...f.foreign!, rate: e.target.value })} />
             </div>
           )}

@@ -160,7 +160,8 @@ export function formatNumber(v: Decimal | Dec | null | undefined, decimals: numb
 
 export function formatMoney(v: Decimal | Dec | null | undefined, currency: Currency, locale = "de-DE"): string {
   if (v === null || v === undefined || v === "") return "";
-  return `${formatNumber(v, currency.decimals, locale)} ${currency.symbol}`;
+  const sym = currency?.symbol ?? "";
+  return sym ? `${formatNumber(v, currency.decimals, locale)} ${sym}` : formatNumber(v, currency?.decimals ?? 2, locale);
 }
 
 /** Parse user input in German or English notation ("1.234,56" or "1,234.56" or "1234.56"). */

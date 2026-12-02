@@ -7,7 +7,8 @@ import { compute } from "../calc";
 import type { Lv } from "../model";
 import { createLv } from "../factory";
 import type { ProjectExtras } from "../sidecar";
-import { avaCurrency, avaNow, avaNum } from "./aslv";
+import { avaNow, avaNum } from "./aslv";
+import { currencyFromText } from "../currency";
 import { attr, child, children, cloneX, el, params, parseXml, serializeXml, setAttr, setParam, type XDoc, type XNode } from "./xml";
 
 export interface ProjectLvRef {
@@ -152,7 +153,7 @@ export function createProject(master: ProjectMaster | string): Project {
     client: clientAddressText(m.client, m.clientAddress),
     author: m.creator ?? "",
     vatRate: avaNum(m.vatRate || "19"),
-    currencySymbol: avaCurrency(m.currency ?? "€").symbol,
+    currencySymbol: currencyFromText(m.currency ?? "€").symbol,
     lvs: [],
     createdAt: now,
     modifiedAt: now,
@@ -181,7 +182,7 @@ export function setProjectMaster(project: Project, master: ProjectMaster): Proje
     client: clientAddressText(master.client, master.clientAddress),
     author: master.creator ?? "",
     vatRate: avaNum(master.vatRate || "19"),
-    currencySymbol: avaCurrency(master.currency ?? "€").symbol,
+    currencySymbol: currencyFromText(master.currency ?? "€").symbol,
   };
 }
 
@@ -196,7 +197,7 @@ export function syncProjectMasterToLv(project: Project, lv: Lv): Lv {
   lv.meta.client = project.client;
   lv.meta.author = project.author;
   lv.settings.vatRate = project.vatRate || "19";
-  const c = avaCurrency(project.currencySymbol);
+  const c = currencyFromText(project.currencySymbol ?? "€", lv.settings.currency.decimals);
   if (lv.settings.currency.symbol !== c.symbol) lv.settings.currency = c;
   return lv;
 }

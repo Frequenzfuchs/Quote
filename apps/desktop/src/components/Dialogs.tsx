@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { checkLv, CURRENCY_PRESETS, D, parseDecimalInput, type Currency, type Id, type Lv, type PartialField } from "@ava/core";
+import { checkLv, CURRENCY_PRESETS, currencyFromText, D, parseDecimalInput, type Currency, type Id, type Lv, type PartialField } from "@ava/core";
+import { CurrencyInput } from "./CurrencyInput";
 import { LANGUAGES, useI18n, type Lang } from "../i18n";
 import { defaultCompany, formatSupports, LOGO_MAX_CHARS, type Prefs } from "../prefs";
 import { fitLogoPx, LOGO_BOX } from "../coreBridge";
@@ -79,7 +80,7 @@ export function CheckDialog({ lv, onClose, onJump }: { lv: Lv; onClose: () => vo
 
 export function ConvertDialog({ lv, onClose, onConvert }: { lv: Lv; onClose: () => void; onConvert: (c: Currency, rate: string) => void }) {
   const { t } = useI18n();
-  const [target, setTarget] = useState<Currency>(CURRENCY_PRESETS.find((c) => c.code !== lv.settings.currency.code)!);
+  const [target, setTarget] = useState<Currency>(CURRENCY_PRESETS.find((c) => c.code !== lv.settings.currency.code) ?? CURRENCY_PRESETS[0]);
   const [rate, setRate] = useState("1");
   const parsed = parseDecimalInput(rate);
   const valid = parsed !== null && D(parsed).gt(0);
@@ -97,7 +98,7 @@ export function ConvertDialog({ lv, onClose, onConvert }: { lv: Lv; onClose: () 
       <p className="hint">{t("dlg.convertHint")}</p>
       <CurrencyPicker value={target} onChange={setTarget} />
       <label className="field wide">
-        <span>{t("dlg.rate", { from: lv.settings.currency.code, to: target.code })}</span>
+        <span>{t("dlg.rate", { from: lv.settings.currency.symbol || lv.settings.currency.code, to: target.symbol || target.code })}</span>
         <input className="num" value={rate} onChange={(e) => setRate(e.target.value)} />
       </label>
     </Modal>
@@ -108,17 +109,9 @@ export function CurrencyPicker({ value, onChange }: { value: Currency; onChange:
   const { t } = useI18n();
   return (
     <div className="row3">
-      <label className="field">
+      <label className="field span2">
         <span>{t("dlg.target")}</span>
-        <input list="cur-presets-2" value={value.code} onChange={(e) => {
-          const code = e.target.value.toUpperCase();
-          onChange(CURRENCY_PRESETS.find((c) => c.code === code) ?? { ...value, code });
-        }} />
-        <datalist id="cur-presets-2">{CURRENCY_PRESETS.map((c) => <option key={c.code} value={c.code} />)}</datalist>
-      </label>
-      <label className="field">
-        <span>{t("f.currencySymbol")}</span>
-        <input value={value.symbol} onChange={(e) => onChange({ ...value, symbol: e.target.value })} />
+        <CurrencyInput value={value.symbol} immediate onChange={(v) => onChange(currencyFromText(v, value.decimals))} />
       </label>
       <label className="field">
         <span>{t("f.decimals")}</span>

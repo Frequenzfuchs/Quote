@@ -7,6 +7,7 @@
  * arithmetic mean of all selected bidders; the cost estimate is not part of either.
  * Bedarfspositionen (EV=1) and other not summed positions never enter sums.
  */
+import { moneyNumFmt } from "./currency";
 import ExcelJS from "exceljs";
 import Decimal from "decimal.js";
 import { bidderSource, compute, D, round, type LvTotals } from "./calc";
@@ -477,7 +478,7 @@ async function buildPriceComparisonXlsx(lv: Lv, opts: PriceComparisonXlsxOptions
   const includeCost = opts.includeCost ?? true;
   const order = opts.sortByRank === false ? pc.totals : [...pc.totals].sort((a, b) => a.rank - b.rank);
   const cur = lv.settings.currency;
-  const money = `#,##0${cur.decimals ? "." + "0".repeat(cur.decimals) : ""} "${cur.symbol}"`;
+  const money = moneyNumFmt(cur.symbol, cur.decimals);
   const epFmt = `#,##0.${"0".repeat(Math.max(2, lv.settings.unitPriceDecimals))}`;
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(t.title.slice(0, 31));

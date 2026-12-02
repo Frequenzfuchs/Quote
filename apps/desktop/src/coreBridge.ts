@@ -5,7 +5,7 @@
  * "TODO core:" and is used only when the core export is missing.
  */
 import * as core from "@ava/core";
-import { CURRENCY_PRESETS, createLv, updateProjectLv, type Lv, type Project } from "@ava/core";
+import { currencyFromText, createLv, updateProjectLv, type Lv, type Project } from "@ava/core";
 
 const C = core as unknown as Record<string, unknown>;
 /** True once the core ships the new project API (checked by one marker export). */
@@ -66,14 +66,14 @@ export const baseOfProjectPath = (path: string) => (path.split(/[\\/]/).pop() ??
 export function projectMaster(p: Project): ProjectMaster {
   if (typeof C.projectMasterOf === "function") {
     const m = (C.projectMasterOf as (p: Project) => Partial<ProjectMaster>)(p);
-    const code = CURRENCY_PRESETS.find((c) => c.symbol === m.currency || c.code === m.currency)?.code ?? "EUR";
-    return { client: m.client ?? "", clientAddress: m.clientAddress ?? "", project: m.project ?? "", description: m.description ?? "", creator: m.creator ?? "", vatRate: m.vatRate || "19", currency: code, date: new Date() };
+    // Free currency text as stored in ProjWaehrung ("€", "GBP", "Eimer").
+    return { client: m.client ?? "", clientAddress: m.clientAddress ?? "", project: m.project ?? "", description: m.description ?? "", creator: m.creator ?? "", vatRate: m.vatRate || "19", currency: m.currency ?? "€", date: new Date() };
   }
   // TODO core: fallback
   const [client = "", ...addr] = (p.client ?? "").split(/\r?\n/);
   return {
     client, clientAddress: addr.join("\n"), project: p.name, description: p.description, creator: p.author,
-    vatRate: p.vatRate || "19", currency: CURRENCY_PRESETS.find((c) => c.symbol === p.currencySymbol)?.code ?? "EUR", date: new Date(),
+    vatRate: p.vatRate || "19", currency: p.currencySymbol ?? "€", date: new Date(),
   };
 }
 
@@ -85,7 +85,7 @@ export function createProjectFromMaster(master: ProjectMaster): Project {
 }
 
 function applyMaster(p: Project, m: ProjectMaster): Project {
-  const cur = CURRENCY_PRESETS.find((c) => c.code === m.currency) ?? CURRENCY_PRESETS[0];
+  const cur = currencyFromText(m.currency ?? "€");
   return {
     ...p,
     name: m.project,
@@ -124,13 +124,13 @@ export function addLvToProject(project: Project, fileName: string, lv: Lv): Proj
 export function syncProjectMasterToLv(project: Project, lv: Lv): void {
   if (typeof C.syncProjectMasterToLv === "function") return void (C.syncProjectMasterToLv as typeof syncProjectMasterToLv)(project, lv);
   // TODO core: fallback
-  const cur = CURRENCY_PRESETS.find((c) => c.symbol === project.currencySymbol);
+  const cur = currencyFromText(project.currencySymbol ?? "€", lv.settings.currency.decimals);
   lv.meta.projectName = project.name;
   lv.meta.projectDescription = project.description;
   lv.meta.client = project.client;
   lv.meta.author = project.author;
   if (project.vatRate) lv.settings.vatRate = project.vatRate;
-  if (cur && lv.settings.currency.code !== cur.code) lv.settings.currency = { ...cur };
+  if (lv.settings.currency.symbol !== cur.symbol) lv.settings.currency = { ...cur };
 }
 
 /** Project LV list operations live in the core (asproj.ts). */

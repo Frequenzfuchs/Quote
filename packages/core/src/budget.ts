@@ -16,6 +16,7 @@ import ExcelJS from "exceljs";
 import Decimal from "decimal.js";
 import { D } from "./calc";
 import { createProject, type Project } from "./legacy/asproj";
+import { excelLiteral, moneyNumFmt } from "./currency";
 import type { Currency, Dec, GroupNode, Lv, LvNode, PositionNode, PriceBasis } from "./model";
 import { computeClientPrices, type ClientPrices } from "./pricing";
 import type { ForeignCurrency } from "./sidecar";
@@ -98,8 +99,7 @@ type Cell = ExcelJS.Cell;
 const num = (d: Decimal | null | undefined): number => (d ? Number(d.toString()) : 0);
 
 function moneyFormat(symbol: string, decimals: number): string {
-  const dec = decimals > 0 ? "." + "0".repeat(decimals) : "";
-  return `#,##0${dec} "${symbol.replace(/"/g, "")}"`;
+  return moneyNumFmt(symbol, decimals);
 }
 
 /** Sheet-safe reference prefix: 'Name'! */
@@ -160,7 +160,7 @@ function formatDate(d: Date): string {
 
 function formatAmount(v: Decimal, cur: Currency, lang: BudgetLanguage): string {
   const s = new Intl.NumberFormat(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: cur.decimals, maximumFractionDigits: cur.decimals }).format(num(v));
-  return `${s} ${cur.symbol}`;
+  return cur.symbol ? `${s} ${cur.symbol}` : s;
 }
 
 interface Ctx {
@@ -908,7 +908,7 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
   ov.getCell("D5").value = t.rate;
   ov.getCell("D5").alignment = { horizontal: "right" };
   ov.getCell("E5").value = num(rate);
-  ov.getCell("E5").numFmt = `"1 ${ctx.cur.code} = "0.00##" ${(fc?.code ?? ctx.cur.code).replace(/"/g, "")}"`;
+  ov.getCell("E5").numFmt = `${excelLiteral(`1 ${ctx.cur.code || ctx.cur.symbol} = `)}0.00##${excelLiteral(` ${fc?.code || fc?.symbol || ctx.cur.code}`)}`;
   ov.getCell("E5").font = { name: CAL, size: 11, bold: true };
   const heads = [t.no, t.categories, t.description.toUpperCase(), `${t.subTotal} (${ctx.cur.code})`, `${t.subTotal} (${fc?.code ?? ctx.cur.code})`, t.remark];
   heads.forEach((h, i) => {

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  CURRENCY_PRESETS, D, formatMoney, formatNumber, maskToString, parseDecimalInput, positions, splitShares, sumShares,
+  currencyFromText, D, formatMoney, formatNumber, maskToString, parseDecimalInput, positions, splitShares, sumShares,
   emptyLvExtras, resetClientPrice, setClientTotal, setClientUnitPrice, type ClientPrices, type Discount, type GroupNode, type Lv, type LvNode, type LvTotals, type PositionKind, type PositionNode, type TextNode,
 } from "@ava/core";
 import { LANGUAGES, useI18n } from "../i18n";
 import { useLayout } from "../layout";
 import { formatSupports } from "../prefs";
 import { LongTextEditor } from "./LongTextEditor";
+import { CurrencyInput } from "./CurrencyInput";
 
 interface Props {
   lv: Lv;
@@ -255,15 +256,9 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings, canEditPrices,
         <fieldset>
           <legend>{t("f.currency")}</legend>
           <div className="row3">
-            <Field label={t("f.currencyCode")}>
-              <input list="cur-presets" value={s.currency.code} disabled={ro} onChange={(e) => {
-                const preset = CURRENCY_PRESETS.find((c) => c.code === e.target.value.toUpperCase());
-                update((d) => void (d.settings.currency = preset ? { ...preset } : { ...d.settings.currency, code: e.target.value.toUpperCase() }));
-              }} />
-              <datalist id="cur-presets">{CURRENCY_PRESETS.map((c) => <option key={c.code} value={c.code} />)}</datalist>
-            </Field>
-            <Field label={t("f.currencySymbol")}>
-              <Text value={s.currency.symbol} disabled={ro} onChange={(v) => update((d) => void (d.settings.currency.symbol = v))} />
+            <Field label={t("f.currency")} title={t("tip.currency.free")}>
+              <CurrencyInput value={s.currency.symbol} disabled={ro} title={ro ? `${t("tip.currency.free")} ${t("why.noEdit")}` : undefined}
+                onChange={(v) => update((d) => void (d.settings.currency = currencyFromText(v, d.settings.currency.decimals)))} />
             </Field>
             <Field label={t("f.decimals")}>
               <input type="number" min={0} max={4} value={s.currency.decimals} disabled={ro} onChange={(e) => update((d) => void (d.settings.currency.decimals = Number(e.target.value)))} />

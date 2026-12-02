@@ -14,6 +14,69 @@ export const CURRENCY_PRESETS: Currency[] = [
   { code: "CZK", symbol: "Kč", decimals: 2 },
 ];
 
+/* ============================================================ free currency text */
+
+/** Maximum length of a free currency text (LVWaehrung / ProjWaehrung). Longer input is cut. */
+export const CURRENCY_MAX = 10;
+
+/** Suggestions for the currency combobox: value is stored, label is shown next to it. */
+export const CURRENCY_SUGGESTIONS: { value: string; label: string }[] = [
+  { value: "€", label: "EUR" },
+  { value: "£", label: "GBP" },
+  { value: "$", label: "USD" },
+  { value: "CHF", label: "CHF" },
+  { value: "₩", label: "KRW" },
+];
+
+/** Known symbols and codes: ISO code and decimals. Unknown texts get 2 decimals. */
+const KNOWN_CURRENCIES: Record<string, { code: string; decimals: number }> = (() => {
+  const out: Record<string, { code: string; decimals: number }> = {};
+  for (const c of CURRENCY_PRESETS) {
+    out[c.code] = { code: c.code, decimals: c.decimals };
+    out[c.symbol] = { code: c.code, decimals: c.decimals };
+  }
+  return out;
+})();
+
+/**
+ * Cleans a typed currency text: no control characters, single spaces, trimmed,
+ * at most CURRENCY_MAX characters (code points, so "₩" counts as one).
+ * truncated tells the UI to show a hint.
+ */
+export function normalizeCurrencyText(input: unknown): { text: string; truncated: boolean } {
+  const s = String(input ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(s);
+  if (chars.length <= CURRENCY_MAX) return { text: s, truncated: false };
+  return { text: chars.slice(0, CURRENCY_MAX).join("").trim(), truncated: true };
+}
+
+/**
+ * Currency from free text, e.g. "€", "£", "GBP", "Eimer" or "". The text is kept
+ * as it is (symbol = text). Known symbols and codes give their ISO code and
+ * decimals, unknown texts use the text as code and fallbackDecimals. Never throws.
+ */
+export function currencyFromText(input: unknown, fallbackDecimals = 2): Currency {
+  const { text } = normalizeCurrencyText(input);
+  const known = KNOWN_CURRENCIES[text] ?? KNOWN_CURRENCIES[text.toUpperCase()];
+  return { code: known?.code ?? text, symbol: text, decimals: known?.decimals ?? fallbackDecimals };
+}
+
+/**
+ * Text as a literal for an Excel number format: in quotes, a quote inside is
+ * written as \" outside the quoted part. Empty text gives "".
+ */
+export function excelLiteral(text: string): string {
+  if (!text) return "";
+  return `"${text.split('"').join('"\\""')}"`;
+}
+
+/** Excel number format "#,##0.00 "<text>"" for amounts with a free currency text. */
+export function moneyNumFmt(symbol: string, decimals: number): string {
+  const d = Number.isFinite(decimals) && decimals > 0 ? Math.min(10, Math.floor(decimals)) : 0;
+  const lit = excelLiteral(symbol ?? "");
+  return `#,##0${d ? "." + "0".repeat(d) : ""}${lit ? " " + lit : ""}`;
+}
+
 /** Converts an amount for display with a free exchange rate. */
 export function convertAmount(v: Dec, rate: Dec, decimals: number): Dec {
   return round(D(v).mul(D(rate)), decimals).toString();

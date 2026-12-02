@@ -34,7 +34,7 @@ const master = {
   description: "Transport and lead",
   creator: "CW",
   vatRate: "19",
-  currency: "EUR",
+  currency: "€",
   date: new Date(2026, 5, 8, 9, 55, 4),
 };
 
@@ -58,7 +58,7 @@ describe("new project in AVAPLAN structure", () => {
   it("sync pushes master changes into the LV", () => {
     let p = createProject(master);
     const lv = createLvForProject(p, "X");
-    p = setProjectMaster(p, { ...master, project: "Neu", currency: "GBP" });
+    p = setProjectMaster(p, { ...master, project: "Neu", currency: "£" });
     syncProjectMasterToLv(p, lv);
     const xml = writeAslvXml(lv);
     expect(xml).toContain('Name="LVPrName" Value="Neu"');

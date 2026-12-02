@@ -42,12 +42,16 @@ const CURRENCY_BY_SYMBOL: Record<string, { code: string; decimals: number }> = {
 
 const SYMBOL_BY_CODE: Record<string, string> = { EUR: "€", USD: "$", KRW: "₩", GBP: "£", CHF: "CHF" };
 
-/** Currency from an AVAPLAN symbol or an ISO code: "€" or "EUR" -> { code: "EUR", symbol: "€", decimals: 2 }. */
-export function avaCurrency(symbolOrCode: string): { code: string; symbol: string; decimals: number } {
-  const v = (symbolOrCode || "€").trim();
+/**
+ * Currency from an AVAPLAN symbol or an ISO code: "€" or "EUR" -> { code: "EUR", symbol: "€", decimals: 2 }.
+ * Unknown values never throw: code = text, symbol = text, 2 decimals ("Eimer" -> Eimer).
+ * null or undefined give "€". For typed free text use currencyFromText (keeps "GBP" as "GBP").
+ */
+export function avaCurrency(symbolOrCode: unknown): { code: string; symbol: string; decimals: number } {
+  const v = symbolOrCode === null || symbolOrCode === undefined ? "€" : String(symbolOrCode).trim();
   const symbol = SYMBOL_BY_CODE[v.toUpperCase()] ?? v;
   const known = CURRENCY_BY_SYMBOL[symbol];
-  return { code: known?.code ?? v.toUpperCase(), symbol, decimals: known?.decimals ?? 2 };
+  return { code: known?.code ?? v, symbol, decimals: known?.decimals ?? 2 };
 }
 
 /* =================================================================== read */
@@ -117,9 +121,10 @@ function readAslvInner(data: string | Uint8Array): Lv {
   lv.meta.client = plain(p.get("LVAGAdr"));
   lv.meta.author = plain(p.get("LVErsteller"));
   if (p.has("LVMwSt")) s.vatRate = avaNum(p.get("LVMwSt"));
-  const sym = p.get("LVWaehrung");
-  if (sym) {
-    const known = CURRENCY_BY_SYMBOL[sym];
+  // Free text as AVAPLAN stores it (also empty); read verbatim so an unchanged file is written back byte for byte.
+  if (p.has("LVWaehrung")) {
+    const sym = p.get("LVWaehrung") ?? "";
+    const known = CURRENCY_BY_SYMBOL[sym] ?? CURRENCY_BY_SYMBOL[sym.toUpperCase()];
     s.currency = { code: known?.code ?? sym, symbol: sym, decimals: known?.decimals ?? 2 };
   }
   lv.createdAt = attr(lvX, "CreateDate") ?? lv.createdAt;
@@ -492,7 +497,7 @@ export function writeAslvXml(lv: Lv): string {
   if (lv.meta.client || op.has("LVAGAdr")) setP("LVAGAdr", textValue(op.get("LVAGAdr"), lv.meta.client));
   if (lv.meta.author || op.has("LVErsteller")) setP("LVErsteller", textValue(op.get("LVErsteller"), lv.meta.author));
   setP("LVMwSt", avaNum(s.vatRate));
-  setP("LVWaehrung", s.currency.symbol);
+  setP("LVWaehrung", s.currency.symbol ?? "");
 
   // Totals per bidder.
   const totals = compute(lv);

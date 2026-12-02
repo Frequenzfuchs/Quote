@@ -447,3 +447,5 @@ input::placeholder, textarea::placeholder { color: #9aa49e; font-style: italic; 
 .rec-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--line, #ddd); border-radius: 6px; }
 .price-fixed { font-style: italic; text-decoration: underline dotted; }
 .field-actions { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
+.cur-input { display: flex; flex-direction: column; gap: 2px; }
+.cur-input input { width: 100%; }

@@ -807,6 +807,8 @@ const de = {
   "error.notPosition": "Das geht nur bei Positionen.",
   "error.invalidNumber": "Bitte eine Zahl eingeben.",
   "error.quantityZero": "Ohne Menge lässt sich der Gesamtbetrag nicht umrechnen.",
+  "tip.currency.free": "Freier Text, z.B. €, £, GBP oder Eimer. Quote zeigt ihn hinter jedem Betrag und schreibt ihn so in die AVAPLAN-Datei. Vorschläge in der Liste.",
+  "currency.max": "Höchstens {n} Zeichen, längere Texte kürzt Quote.",
 };
 
 export type Dict = Record<keyof typeof de, string>;

@@ -67,3 +67,16 @@ Für Zulieferer kann ein eigener Installer gebaut werden, der fest im Bieter-Mod
 - Sauberes Beenden löscht den Stand der Sitzung. Desktop: beim Beenden nur, wenn das Fenster in den letzten 90 s ein Lebenszeichen geschickt hat und kein Fehler das Behalten verlangt hat. Ein weißes Fenster (WebView abgestürzt) oder ein Panic hinterlässt den Stand also. Browser: `pagehide`.
 - Beim nächsten Start: "Quote wurde nicht sauber beendet. Wiederherstellen?" mit Liste (Datei, Projekt, Zeit, ungespeichert). Ein wiederhergestelltes LV ist ungespeichert, bis man speichert. "Später" behält die Stände, "Alle verwerfen" löscht sie.
 - Grenze: Im Browser stellt Quote bei Projekten nur das offene LV und die `.asproj` wieder her, die übrigen LV-Bytes des Zips nicht.
+
+## Verkaufspreis von Hand
+
+- EP Verkauf und GB Verkauf sind in der Tabelle und im Reiter Kalkulation editierbar. Der Kern (`setClientUnitPrice`, `setClientTotal` in `pricing.ts`) rechnet den Positions-Aufschlag zurück: `(EP Verkauf / EP Einkauf - 1) * 100`, gespeichert mit mindestens 6 Nachkommastellen (bis 12, bis der Verkaufs-EP nach Rundung exakt herauskommt) in `nodeMarkups` der Begleitdatei.
+- Ohne EP Einkauf (0 oder leer) gibt es keinen Aufschlag. Dann speichert Quote einen festen Verkaufspreis (`fixedClientPrices`, in der Begleitdatei `clientUnitPrice` je Knoten). `computeClientPrices` nutzt ihn vorrangig, die Zelle ist kursiv mit Tooltip.
+- Bei Mehrfachauswahl gilt der Preis für alle markierten Positionen, jede bekommt ihren eigenen Aufschlag. Ein leeres Feld oder "Aufschlag zurücksetzen" entfernt Aufschlag und festen Preis (`resetClientPrice`).
+
+## Währung als freier Text
+
+- Die Währung von LV, Projekt und Budget ist freier Text bis 10 Zeichen ("€", "£", "GBP", "Eimer", auch leer). Vorschläge: EUR €, GBP £, USD $, CHF, KRW ₩ (`CURRENCY_SUGGESTIONS`).
+- `currencyFromText` behält den Text als Symbol; bekannte Symbole und Codes liefern ISO-Code und Nachkommastellen, sonst 2. `avaCurrency` wirft nie.
+- Anzeige: Zahl über `Intl.NumberFormat` ohne Währungscode, der Text steht dahinter. Excel: Zahlformat mit dem Text als Literal (`moneyNumFmt`, Anführungszeichen werden maskiert).
+- `.aslv`: Quote schreibt den Text in `LVWaehrung`, `.asproj` in `ProjWaehrung`. Beim Lesen bleibt der Wert unverändert (auch leer), unveränderte Dateien werden byte-gleich geschrieben.

@@ -7,7 +7,7 @@ import {
   type Id, type Lv, type LvNode, type TextKind, type GroupNode, canInsert,
   walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
   emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
-  type ForeignCurrency, type ProjectExtras, missingProjectMaster, resetClientPrice, setClientTotal, setClientUnitPrice,
+  type ForeignCurrency, type ProjectExtras, missingProjectMaster, currencyFromText, resetClientPrice, setClientTotal, setClientUnitPrice,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
 import { can, formatSupports, isFirstRun, loadPrefs, savePrefs, touchRecent, type Prefs, type RecentFile } from "./prefs";
@@ -929,7 +929,7 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
   const startProjectWithLv = () => {
     setGuard(null);
     if (!lv) return;
-    const cur = CURRENCY_PRESETS.find((c) => c.code === lv.settings.currency.code)?.code;
+    const cur = lv.settings.currency.symbol;
     const [client = "", ...addr] = (lv.meta.client ?? "").split(/\r?\n/);
     setWizardInit({
       client: client.trim(), clientAddress: addr.join("\n").trim(), project: lv.meta.projectName ?? "", creator: lv.meta.author ?? "",
@@ -945,8 +945,11 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
     if (!proj || !lvInProject) return setGuard({ kind: "noProject" });
     await snapshotNow("export");
     try {
-      const preset = (code: string) => CURRENCY_PRESETS.find((c) => c.code === code);
-      const foreign: ForeignCurrency | undefined = f.foreign ? { code: f.foreign.code, symbol: preset(f.foreign.code)?.symbol, rate: D(f.foreign.rate.replace(",", ".")).toString() } : undefined;
+      // Free currency text: the LV currency when it matches, otherwise the typed text.
+      const lvCur = lv.settings.currency;
+      const budgetCur = f.currencyCode === lvCur.symbol || f.currencyCode === lvCur.code ? lvCur : currencyFromText(f.currencyCode, lvCur.decimals);
+      const fc = f.foreign ? currencyFromText(f.foreign.code) : null;
+      const foreign: ForeignCurrency | undefined = f.foreign && fc ? { code: fc.code, symbol: fc.symbol, rate: D(f.foreign.rate.replace(",", ".")).toString() } : undefined;
       const notIncluded = f.notIncluded.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       const project = (await updateProjectExtras((ex) => {
         ex.budget = { ...ex.budget, layout: f.layout, language: f.language, client: f.client, creator: f.creator, foreignCurrency: foreign, notIncluded, footer: f.footer, includeGate: f.includeGate, vatRate: f.vatRate.replace(",", "."), currencyCode: f.currencyCode };
@@ -965,7 +968,7 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
         if (!lvs.length) throw new Error("budget.noLv");
         return exportBudgetXlsx(project, lvs, f.layout, {
           language: f.language,
-          currency: preset(f.currencyCode) ?? lv.settings.currency,
+          currency: budgetCur,
           foreignCurrency: foreign,
           date: f.date ? new Date(f.date + "T12:00:00") : new Date(),
           client: f.client,
@@ -1710,7 +1713,7 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
                     });
                   }}
                 >
-                  {[cur, ...CURRENCY_PRESETS.filter((c) => c.code !== cur.code)].map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
+                  {[cur, ...CURRENCY_PRESETS.filter((c) => c.code !== cur.code)].map((c) => <option key={c.code} value={c.code}>{c.code === c.symbol || !c.symbol ? c.code || "-" : `${c.code} (${c.symbol})`}</option>)}
                 </select>
                 {disp && (
                   <>
@@ -1763,7 +1766,7 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
         {dialog === "settings" && <SettingsDialog prefs={prefs} onClose={() => setDialog(null)} onChange={setPrefs} />}
         {dialog === "budget" && lv && proj && (
           <BudgetDialog project={proj?.project ?? null} onClose={() => setDialog(null)} onExport={exportBudget}
-            initial={initialBudgetForm(proj?.project ?? null, lv.settings.currency.code, { client: lv.meta.client, creator: lv.meta.author, vat: lv.settings.vatRate, footer: prefs.company.footer })} />
+            initial={initialBudgetForm(proj?.project ?? null, lv.settings.currency.symbol, { client: lv.meta.client, creator: lv.meta.author, vat: lv.settings.vatRate, footer: prefs.company.footer })} />
         )}
         {dialog === "offer" && (
           <OfferImportDialog lv={doc.readOnly ? null : lv} project={proj?.project ?? null} onClose={() => setDialog(null)} onImport={importOffer} />

@@ -809,5 +809,7 @@ const ko: Dict = {
   "error.notPosition": "항목에서만 가능합니다.",
   "error.invalidNumber": "숫자를 입력하세요.",
   "error.quantityZero": "수량이 없으면 총액을 환산할 수 없습니다.",
+  "tip.currency.free": "자유 텍스트(예: €, £, GBP). Quote는 모든 금액 뒤에 표시하고 AVAPLAN 파일에 그대로 저장합니다. 목록에 추천 항목이 있습니다.",
+  "currency.max": "최대 {n}자이며 더 긴 텍스트는 잘립니다.",
 };
 export default ko;

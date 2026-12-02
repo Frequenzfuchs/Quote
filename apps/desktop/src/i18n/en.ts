@@ -808,5 +808,7 @@ const en: Dict = {
   "error.notPosition": "This works for positions only.",
   "error.invalidNumber": "Please enter a number.",
   "error.quantityZero": "Without quantity the total cannot be converted.",
+  "tip.currency.free": "Free text, e.g. €, £, GBP or bucket. Quote shows it after every amount and writes it to the AVAPLAN file as typed. Suggestions in the list.",
+  "currency.max": "At most {n} characters, Quote cuts longer texts.",
 };
 export default en;
