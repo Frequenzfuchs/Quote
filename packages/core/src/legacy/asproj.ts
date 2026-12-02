@@ -2,6 +2,7 @@
  * AVAPLAN project file (.asproj): plain XML without BOM, root <AVAPLANProject>.
  * It lists the LV files of the project (same folder) and caches their totals.
  */
+import { errorInfo, log, snippet } from "../log";
 import { compute } from "../calc";
 import type { Lv } from "../model";
 import type { ProjectExtras } from "../sidecar";
@@ -38,7 +39,7 @@ export function isAsproj(data: string | Uint8Array): boolean {
   return s.includes("<AVAPLANProject");
 }
 
-export function readAsproj(data: string | Uint8Array): Project {
+function readAsprojInner(data: string | Uint8Array): Project {
   const text = typeof data === "string" ? data : new TextDecoder("utf-8", { ignoreBOM: true }).decode(data);
   const doc = parseXml(text);
   if (doc.root.t !== "AVAPLANProject") throw new Error("error.unknownFormat");
@@ -148,4 +149,14 @@ export function writeAsproj(project: Project): string {
   list.c = items;
   if (changed) setAttr(pr, "ChangeDate", now);
   return serializeXml(doc);
+}
+
+/** AVAPLAN-Projekt lesen; errors are logged with file name and an excerpt. */
+export function readAsproj(data: string | Uint8Array, file?: string): Project {
+  try {
+    return readAsprojInner(data);
+  } catch (err) {
+    log.error("asproj", "AVAPLAN-Projekt lesen fehlgeschlagen", { file, bytes: data.length, excerpt: typeof data === "string" ? snippet(data) : undefined, ...errorInfo(err) });
+    throw err;
+  }
 }

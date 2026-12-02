@@ -19,6 +19,8 @@ import type { Currency, Dec, GroupNode, Lv, LvNode, PositionNode, PriceBasis } f
 import { computeClientPrices, type ClientPrices } from "./pricing";
 import type { ForeignCurrency } from "./sidecar";
 import { htmlToPlain } from "./text";
+import { CHEIL_LOGO_PNG, CHEIL_LOGO_SIZE } from "./assets/cheilLogo";
+import { errorInfo, log } from "./log";
 
 export type BudgetLayout = "international" | "local";
 export type BudgetLanguage = "en" | "de";
@@ -46,8 +48,13 @@ export interface BudgetExportOptions {
   sections?: "lv" | "group";
   /** Local layout: page break before every top-level group. Default false. */
   pageBreakPerGroup?: boolean;
-  /** Centre footer text (company details). */
-  footer?: string;
+  /**
+   * Company details printed at the bottom left of every page (several lines).
+   * Local layout default: DEFAULT_COMPANY_FOOTER. null or "" switches it off.
+   */
+  footer?: string | null;
+  /** Logo top right on the overview and every LV sheet (local layout). Default CHEIL_LOGO_PNG, null = no logo. */
+  logo?: Uint8Array | null;
 }
 
 /* =================================================================== texts */
@@ -166,7 +173,53 @@ interface Ctx {
 
 /* ================================================================== entry */
 
+export const DEFAULT_COMPANY_FOOTER = `Cheil Germany GmbH, Frankfurter Straße 4, 65760 Eschborn
+Geschäftsführung: Kee Minsoo, Tai Hai Kim, Kyung Mo Lee, Daehoon Park
+Commercial Register/Gerichtsstand: Königstein im Taunus
+Handelsregister: HRB 6360 | USt-IdNr.: DE237911006`;
+
+/** Excel limits each header/footer section to 255 characters. */
+export const EXCEL_HF_SECTION_MAX = 255;
+
+/** Escapes text for an Excel header/footer section ("&" becomes "&&", CRLF becomes LF). */
+export function escapeHeaderFooter(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/&/g, "&&");
+}
+
+/**
+ * Builds an Excel footer: company text left (small font), page number right.
+ * If the left section would exceed 255 characters, the lines are split onto the
+ * left and centre sections; text that still does not fit is cut.
+ */
+export function buildExcelFooter(company: string | null | undefined, pageCode: string, opts: { font?: string; size?: number; pageSize?: number } = {}): string {
+  const fontCode = `${opts.font ? `&"${opts.font}"` : ""}&${opts.size ?? 6}`;
+  const right = `&R${opts.font ? `&"${opts.font}"` : ""}&${opts.pageSize ?? 8}${pageCode}`;
+  if (!company || !company.trim()) return right;
+  const lines = escapeHeaderFooter(company.trim()).split("\n");
+  const section = (ls: string[]) => `${fontCode}${ls.join("\n")}`;
+  const max = EXCEL_HF_SECTION_MAX;
+  if (section(lines).length <= max) return `&L${section(lines)}${right}`;
+  let cut = lines.length;
+  while (cut > 1 && section(lines.slice(0, cut)).length > max) cut--;
+  const left = section(lines.slice(0, cut)).slice(0, max);
+  let centre = section(lines.slice(cut));
+  if (centre.length > max) {
+    log.warn("budget", "Seitenfuß zu lang, gekürzt", { length: company.length });
+    centre = centre.slice(0, max).replace(/&+$/, "");
+  }
+  return `&L${left}&C${centre}${right}`;
+}
+
 export async function exportBudgetXlsx(project: Project, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions = {}): Promise<Uint8Array> {
+  try {
+    return await exportBudgetXlsxInner(project, lvs, layout, opts);
+  } catch (err) {
+    log.error("budget", "Budget-Export fehlgeschlagen", { layout, project: project.name, lvs: lvs.map((l) => l.meta.lvName), ...errorInfo(err) });
+    throw err;
+  }
+}
+
+async function exportBudgetXlsxInner(project: Project, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions): Promise<Uint8Array> {
   const pb = project.wonga?.budget ?? {};
   const lang: BudgetLanguage = opts.language ?? pb.language ?? "en";
   const cur = opts.currency ?? lvs[0]?.settings.currency ?? { code: "EUR", symbol: "€", decimals: 2 };
@@ -188,7 +241,7 @@ export async function exportBudgetXlsx(project: Project, lvs: Lv[], layout: Budg
       ...opts,
       foreignCurrency: opts.foreignCurrency ?? pb.foreignCurrency,
       notIncluded: opts.notIncluded ?? pb.notIncluded ?? lvs.flatMap((l) => l.wonga?.budget.notIncluded ?? []),
-      footer: opts.footer ?? pb.footer,
+      footer: opts.footer !== undefined ? opts.footer : pb.footer,
     },
   };
   const wb = new ExcelJS.Workbook();
@@ -219,11 +272,46 @@ function localPage(ws: Ws, ctx: Ctx, lastRow: number, titleRow?: number): void {
     ...(titleRow ? { printTitlesRow: `${titleRow}:${titleRow}` } : {}),
     margins: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
   };
-  ws.headerFooter = { oddFooter: `${ctx.opts.footer ? `&C&"${AN}"&7${ctx.opts.footer.replace(/&/g, "&&")}` : ""}&R&"${AN}"&8${ctx.t.page}` };
+  const company = ctx.opts.footer === undefined ? DEFAULT_COMPANY_FOOTER : ctx.opts.footer;
+  ws.headerFooter = { oddFooter: buildExcelFooter(company, ctx.t.page, { font: AN, size: 6, pageSize: 8 }) };
+  // Room for the four footer lines.
+  ws.pageSetup.margins = { left: 0.7, right: 0.7, top: 0.75, bottom: 1.0, header: 0.3, footer: 0.3 };
+}
+
+/** Column width (characters) to pixels as Excel does it for the default font. */
+const colPx = (w: number) => Math.floor(w * 7 + 5);
+
+const logoIds = new WeakMap<ExcelJS.Workbook, number>();
+
+/** Places the logo top right (row 2), about 1.2 cm high, keeping the aspect ratio. */
+function addLogo(wb: ExcelJS.Workbook, ws: Ws, ctx: Ctx): void {
+  const png = ctx.opts.logo === undefined ? CHEIL_LOGO_PNG : ctx.opts.logo;
+  if (!png || !png.length) return;
+  const size = ctx.opts.logo ? pngSize(png) ?? CHEIL_LOGO_SIZE : CHEIL_LOGO_SIZE;
+  const h = 45; // 1.2 cm at 96 dpi
+  const w = Math.round((h * size.width) / size.height);
+  const px = LOCAL_WIDTHS.map(colPx);
+  let x = px.reduce((a, b) => a + b, 0) - w;
+  let col = 0;
+  while (col < px.length - 1 && x >= px[col]) x -= px[col++];
+  let id = logoIds.get(wb);
+  if (id === undefined) {
+    id = wb.addImage({ buffer: png as unknown as ExcelJS.Buffer, extension: "png" });
+    logoIds.set(wb, id);
+  }
+  // Row 2 is 50 pt = 67 px high; centre the logo vertically.
+  ws.addImage(id, { tl: { col: col + x / px[col], row: 1 + (67 - h) / 2 / 67 } as ExcelJS.Anchor, ext: { width: w, height: h }, editAs: "oneCell" });
+}
+
+function pngSize(png: Uint8Array): { width: number; height: number } | null {
+  if (png.length < 24 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return null;
+  const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return { width: dv.getUint32(16), height: dv.getUint32(20) };
 }
 
 /** Rows 2 to 9 of every local sheet. Returns nothing; table header follows in row 11. */
 function localHead(ws: Ws, ctx: Ctx, line7: string, line8: string, line9?: string): void {
+  addLogo(ws.workbook, ws, ctx);
   ws.mergeCells("A2:D2");
   style(ws.getCell("A2"), { font: { name: AN, size: 18 }, align: { horizontal: "left", vertical: "middle" } });
   ws.getCell("A2").value = ctx.t.estimate;

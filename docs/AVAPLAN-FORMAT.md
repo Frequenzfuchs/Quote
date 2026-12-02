@@ -9,6 +9,8 @@ Stand: abgeleitet aus Dateien von AVAPLAN 6.6.4.2443 (Projekt „BEC 4.0 4.1“)
 - Blöcke im LV: GRGen, ABEGen, TEGen, Preisanteile (PA1 bis PA6), OZMask, BieterList, ItemList, Ordering, Contract, Paying, Summary.
 - `OZMask`: OZL, OZ1 bis OZ4 und OZP, je mit Name, Count, Step und Enabled.
 - `BieterList`: BieterID 0 ist der „Kostenansatz LV“.
+- Weitere Bieter (von wonga geschrieben, ungetestet gegen echtes AVAPLAN 2017, weil die vorliegenden Dateien nur Bieter 0 enthalten): Im LV-Block eine Kopie von Bieter 0 mit neuer BieterID (fortlaufend ab dem höchsten vorhandenen Wert), `Name`, GBBrutto, GBMwSt, GBoA, GB und `CTR/Address/Name1` = Name. In jeder Gruppe (`Folder`) GBoA und GB, in jeder bepreisten Position (`Point`) ME, EP, GBoA, GB. Gelöschte Bieter verschwinden aus allen BieterLists.
+- `KGR` (Kostengruppe) und `KGRTyp` (DIN-276-Ausgabe) liest wonga nicht mehr. Sie bleiben in vorhandenen Dateien unverändert, neue Dateien bekommen `KGRTyp=din276-08` wie die Vorlagen.
 - `ItemList` enthält `Folder` (Gruppe) und `Point` (Position). Beide tragen eine `ParameterList`:
   - OZ, Text1 (Kurztext), Text2 (Langtext als RTF von WPTools), Bookmark, Notiz.
   - Position: EH (Einheit), EV (1 = Bedarfsposition), FM (freie Menge), PRTLV_DKT.

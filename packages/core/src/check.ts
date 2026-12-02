@@ -95,7 +95,6 @@ export interface BulkOps {
   quantity?: Dec;
   unitPrice?: Dec;
   unit?: string;
-  costGroup?: string;
   /** Percent added to EP (negative = reduction). */
   unitPriceSurchargePercent?: Dec;
   /** Set price shares to an equal split (true) or remove them (false). */
@@ -112,7 +111,6 @@ export function bulkEdit(lv: Lv, target: BulkTarget, ops: BulkOps): number {
     if (ops.quantity !== undefined) p.quantity = ops.quantity;
     if (ops.unitPrice !== undefined) p.unitPrice = ops.unitPrice;
     if (ops.unit !== undefined) p.unit = ops.unit.slice(0, 4);
-    if (ops.costGroup !== undefined) p.costGroup = ops.costGroup;
     if (ops.unitPriceSurchargePercent !== undefined) {
       const f = D(1).plus(D(ops.unitPriceSurchargePercent).div(100));
       p.unitPrice = round(D(p.unitPrice).mul(f), epDec).toString();

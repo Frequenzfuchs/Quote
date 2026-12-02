@@ -215,3 +215,31 @@ describe.skipIf(!has)("budget export from BEC fixtures", () => {
     }
   });
 });
+
+describe("budget logo and company footer", () => {
+  it("escapes and splits the footer within Excel's 255 character limit", async () => {
+    const { buildExcelFooter, DEFAULT_COMPANY_FOOTER } = await import("../src");
+    const f = buildExcelFooter(DEFAULT_COMPANY_FOOTER, "Seite &P / &N", { font: "Arial Narrow", size: 6 });
+    expect(f.startsWith('&L&"Arial Narrow"&6Cheil Germany GmbH, Frankfurter Straße 4, 65760 Eschborn\nGeschäftsführung')).toBe(true);
+    expect(f).toContain("&R");
+    for (const sec of f.split(/&[LCR](?=&)/)) expect(sec.length).toBeLessThanOrEqual(255);
+    const long = buildExcelFooter(Array.from({ length: 6 }, (_, i) => `Zeile ${i} A & B ${"x".repeat(50)}`).join("\n"), "&P");
+    expect(long).toContain("&C");
+    expect(long).toContain("A && B");
+    for (const sec of long.split(/&[LCR](?=&)/)) expect(sec.length).toBeLessThanOrEqual(255);
+  });
+
+  it("puts the logo and the footer into the local layout, and can switch both off", async () => {
+    const { unzipSync, strFromU8 } = await import("fflate");
+    const project = createProject("Test");
+    const lv = demoLv();
+    const files = unzipSync(await exportBudgetXlsx(project, [lv], "local", { date: new Date(2026, 11, 2) }));
+    expect(Object.keys(files).filter((k) => k.endsWith(".png"))).toHaveLength(1);
+    const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
+    expect(sheet).toContain("Cheil Germany GmbH");
+    expect(sheet).toContain("HRB 6360 | USt-IdNr.: DE237911006");
+    const off = unzipSync(await exportBudgetXlsx(project, [lv], "local", { logo: null, footer: null }));
+    expect(Object.keys(off).some((k) => k.endsWith(".png"))).toBe(false);
+    expect(strFromU8(off["xl/worksheets/sheet1.xml"])).not.toContain("Cheil Germany");
+  });
+});

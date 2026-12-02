@@ -7,6 +7,7 @@
  * does not understand yet (contract, billing, payments, unknown parameters)
  * survives a save unchanged.
  */
+import { errorInfo, log, snippet } from "../log";
 import { unzlibSync, zlibSync } from "fflate";
 import { bidderSource, compute, D, round, type LvTotals } from "../calc";
 import { createLv, defaultSettings, newId } from "../factory";
@@ -72,7 +73,7 @@ function bieterParams(n: XNode, id: string): Map<string, string> | null {
   return b ? params(b) : null;
 }
 
-export function readAslv(data: string | Uint8Array): Lv {
+function readAslvInner(data: string | Uint8Array): Lv {
   const doc = parseXml(aslvToXmlText(data));
   if (doc.root.t !== "AVAPLANStudio") throw new Error("error.unknownFormat");
   const lvX = child(doc.root, "LV");
@@ -111,8 +112,6 @@ export function readAslv(data: string | Uint8Array): Lv {
     const known = CURRENCY_BY_SYMBOL[sym];
     s.currency = { code: known?.code ?? sym, symbol: sym, decimals: known?.decimals ?? 2 };
   }
-  const kgr = p.get("KGRTyp") ?? "";
-  s.din276Edition = /08/.test(kgr) ? "2008" : "2018";
   lv.createdAt = attr(lvX, "CreateDate") ?? lv.createdAt;
   lv.modifiedAt = attr(lvX, "ChangeDate") ?? lv.modifiedAt;
 
@@ -158,7 +157,6 @@ export function readAslv(data: string | Uint8Array): Lv {
           unit: xp.get("EH") ?? "",
           unitPrice: avaNum(b0?.get("EP")),
           priceShares: null,
-          costGroup: xp.get("KGR") ?? xp.get("KG") ?? "",
           note: xp.get("Notiz") ? rtfToPlain(xp.get("Notiz")!) : "",
           bookmark: xp.get("Bookmark") === "1",
           surcharged: false,
@@ -287,7 +285,7 @@ function templateDoc(): XDoc {
         el("CTR", [["CreateDate", now], ["ChangeDate", now]], [el("ParameterList"), el("Address", [["CreateDate", now], ["ChangeDate", now]], [el("ParameterList", [], [P("Name1", "Kostenansatz LV")])])]),
       ]),
     ]),
-    el("ParameterList", [], [P("MELinked", ""), P("Bookmark", "0"), P("LVOrderBidderID", "-1")]),
+    el("ParameterList", [], [P("MELinked", ""), P("Bookmark", "0"), P("LVOrderBidderID", "-1"), P("KGRTyp", "din276-08")]),
     el("ItemList"),
     el("Billing", [["CreateDate", now], ["ChangeDate", now]], [el("BillList")]),
     el("Ordering", [["CreateDate", now], ["ChangeDate", now]], [el("OrderList", [], [order("0"), order("2147483647")])]),
@@ -382,6 +380,8 @@ function setBieter(item: XNode, id: string, values: [string, string | undefined]
     const now = avaNow();
     b = template ? cloneX(template) : el("Bieter", [["CreateDate", now], ["ChangeDate", now], ["BieterID", id], ["Mirrored", "false"]], [el("ParameterList")]);
     setAttr(b, "BieterID", id);
+    setAttr(b, "CreateDate", now);
+    setAttr(b, "ChangeDate", now);
     bl.c.push(b);
     changed = true;
   }
@@ -460,7 +460,6 @@ export function writeAslvXml(lv: Lv): string {
   if (lv.meta.author || op.has("LVErsteller")) setP("LVErsteller", textValue(op.get("LVErsteller"), lv.meta.author));
   setP("LVMwSt", avaNum(s.vatRate));
   setP("LVWaehrung", s.currency.symbol);
-  setP("KGRTyp", s.din276Edition === "2008" ? (op.get("KGRTyp")?.includes("08") ? op.get("KGRTyp") : "din276-08") : (op.get("KGRTyp") && !op.get("KGRTyp")!.includes("08") ? op.get("KGRTyp") : "din276-18"));
 
   // Totals per bidder.
   const totals = compute(lv);
@@ -480,7 +479,13 @@ export function writeAslvXml(lv: Lv): string {
   let nextBidderId = Math.max(0, ...lvBl.c.map((b) => Number(attr(b, "BieterID") ?? 0))) + 1;
   for (const b of lv.bidders) {
     if (!b.legacyId) b.legacyId = String(nextBidderId++);
+    const prev = lvBl.c.find((x) => attr(x, "BieterID") === b.legacyId);
+    const prevName = prev ? params(prev).get("Name") : undefined;
     lvChanged = setBieter(lvX, b.legacyId, [["Name", b.name], ...lvSums(bidderTotals.get(b)!)], lvB0) || lvChanged;
+    // AVAPLAN shows the bidder address (CTR/Address Name1); keep it in step with the name.
+    const bx = lvBl.c.find((x) => attr(x, "BieterID") === b.legacyId);
+    const addr = child(child(bx, "CTR"), "Address");
+    if (addr && (!prev || params(addr).get("Name1") === prevName) && params(addr).get("Name1") !== b.name) lvChanged = setParam(addr, "Name1", b.name) || lvChanged;
   }
   // Remove bidders that were deleted in Wonga.
   const keep = new Set(["0", ...lv.bidders.map((b) => b.legacyId!)]);
@@ -537,7 +542,7 @@ export function writeAslvXml(lv: Lv): string {
         const oldEv = xp.get("EV");
         if (contingent) sp("EV", oldEv && oldEv !== "0" ? oldEv : "1");
         else if (oldEv !== undefined) sp("EV", "0");
-        if (n.costGroup || xp.has("KGR")) sp("KGR", n.costGroup || undefined);
+        // KGR (DIN 276) is not part of the wonga model; the legacy element keeps it unchanged.
         const qty = D(n.quantity);
         const amount = round(qty.mul(D(n.unitPrice)), cur);
         changed = setBieter(x, "0", [["ME", avaNum(n.quantity)], ["EP", avaNum(n.unitPrice)], ["GBoA", avaNum(amount.toString())], ["GB", avaNum((t?.net ?? amount).toString())]]) || changed;
@@ -572,4 +577,14 @@ export function writeAslvXml(lv: Lv): string {
 
 export function newLvFromScratch(): Lv {
   return createLv();
+}
+
+/** AVAPLAN-LV lesen; errors are logged with file name and an excerpt. */
+export function readAslv(data: string | Uint8Array, file?: string): Lv {
+  try {
+    return readAslvInner(data);
+  } catch (err) {
+    log.error("aslv", "AVAPLAN-LV lesen fehlgeschlagen", { file, bytes: data.length, excerpt: typeof data === "string" ? snippet(data) : undefined, ...errorInfo(err) });
+    throw err;
+  }
 }

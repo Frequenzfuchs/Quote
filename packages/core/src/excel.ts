@@ -1,3 +1,4 @@
+import { errorInfo, log, snippet } from "./log";
 import * as XLSX from "xlsx";
 import { compute, D, parseDecimalInput } from "./calc";
 import { createGroup, createLv, createPosition, createText } from "./factory";
@@ -18,7 +19,6 @@ export const COLS = {
   unitPrice: "EP",
   total: "GB",
   discount: "Nachlass",
-  costGroup: "Kostengruppe",
 } as const;
 
 const TEXT_TYPES: Record<string, TextKind> = { Hinweistext: "hint", Vorbemerkung: "preamble", "Ausführungsbeschreibung": "execution" };
@@ -32,7 +32,7 @@ export interface ExcelExportOptions {
 
 export function exportLvToExcel(lv: Lv, opts: ExcelExportOptions): Uint8Array {
   const totals = compute(lv);
-  const header: string[] = [COLS.oz, COLS.type, COLS.kind, COLS.shortText, ...(opts.includeLongText ? [COLS.longText] : []), COLS.quantity, COLS.unit, COLS.unitPrice, COLS.total, COLS.discount, COLS.costGroup];
+  const header: string[] = [COLS.oz, COLS.type, COLS.kind, COLS.shortText, ...(opts.includeLongText ? [COLS.longText] : []), COLS.quantity, COLS.unit, COLS.unitPrice, COLS.total, COLS.discount];
   const rows: (string | number | { f: string })[][] = [header];
   const col = (name: string) => header.indexOf(name);
   for (const { node, depth } of flatten(lv)) {
@@ -65,7 +65,6 @@ export function exportLvToExcel(lv: Lv, opts: ExcelExportOptions): Uint8Array {
       } else if (t?.amount) r[col(COLS.total)] = Number(t.amount.toString());
       if (node.discount?.percent) r[col(COLS.discount)] = `${node.discount.percent}%`;
       else if (node.discount?.absolute) r[col(COLS.discount)] = Number(node.discount.absolute);
-      r[col(COLS.costGroup)] = node.costGroup;
     }
     rows.push(r);
   }
@@ -114,7 +113,7 @@ function parseDiscount(s: string) {
  * into default groups. Positions are rows with text plus quantity, unit or EP; text-only rows
  * become hint texts (AVAPLAN rule). OZ is not taken over but renumbered.
  */
-export function importLvFromExcel(data: Uint8Array, base?: Lv): Lv {
+function importLvFromExcelInner(data: Uint8Array, base?: Lv): Lv {
   const t = readTable(data);
   const lv = base ? structuredClone(base) : createLv();
   lv.nodes = [];
@@ -172,7 +171,6 @@ export function importLvFromExcel(data: Uint8Array, base?: Lv): Lv {
         quantity: quantity || "0",
         unit: unit.slice(0, 4),
         unitPrice: unitPrice || "0",
-        costGroup: cell(t, row, COLS.costGroup),
         discount: parseDiscount(cell(t, row, COLS.discount)),
         kind: ["normal", "contingent", "contingentWithTotal", "base", "alternative", "surcharge"].includes(kindRaw) ? kindRaw : "normal",
       });
@@ -187,7 +185,7 @@ export function importLvFromExcel(data: Uint8Array, base?: Lv): Lv {
   return lv;
 }
 
-export type PartialField = "quantity" | "unitPrice" | "unit" | "shortText" | "longText" | "costGroup" | "discount";
+export type PartialField = "quantity" | "unitPrice" | "unit" | "shortText" | "longText" | "discount";
 
 /** Teilimport: overwrite selected fields of positions with matching OZ. Returns number of updated positions. */
 export function partialImportFromExcel(lv: Lv, data: Uint8Array, fields: PartialField[]): { updated: number; unmatched: string[] } {
@@ -209,7 +207,6 @@ export function partialImportFromExcel(lv: Lv, data: Uint8Array, fields: Partial
       if (f === "unit") p.unit = cell(t, row, COLS.unit).slice(0, 4);
       if (f === "shortText") p.shortText = cell(t, row, COLS.shortText);
       if (f === "longText") p.longText = plainToHtml(cell(t, row, COLS.longText));
-      if (f === "costGroup") p.costGroup = cell(t, row, COLS.costGroup);
       if (f === "discount") p.discount = parseDiscount(cell(t, row, COLS.discount));
     }
     updated++;
@@ -228,4 +225,14 @@ export function readBidderPricesFromExcel(lv: Lv, data: Uint8Array): Record<stri
     if (p && ep !== "") out[p.id] = { unitPrice: ep };
   }
   return out;
+}
+
+/** Excel-Import; errors are logged with file name and an excerpt. */
+export function importLvFromExcel(data: Uint8Array, base?: Lv, file?: string): Lv {
+  try {
+    return importLvFromExcelInner(data, base);
+  } catch (err) {
+    log.error("excel", "Excel-Import fehlgeschlagen", { file, bytes: data.length, excerpt: typeof data === "string" ? snippet(data) : undefined, ...errorInfo(err) });
+    throw err;
+  }
 }

@@ -46,8 +46,6 @@ export interface OzMask {
   positionStep: number;
 }
 
-export type Din276Edition = "2018" | "2008";
-
 export interface LvSettings {
   currency: Currency;
   displayCurrency?: DisplayCurrency;
@@ -56,7 +54,6 @@ export interface LvSettings {
   ozMask: OzMask;
   /** Names of unit price shares, e.g. ["Material", "Lohn"]. GAEB 90 allows max 4. */
   priceShareNames: string[];
-  din276Edition: Din276Edition;
   /** Language code for print and PDF output, e.g. "de", "en", "ko". */
   printLanguage: string;
   /** Decimals for unit prices (EP). */
@@ -113,7 +110,6 @@ export interface PositionNode {
   /** Price shares per priceShareNames, null = no breakdown. Sum must equal unitPrice. */
   priceShares: Dec[] | null;
   discount?: Discount;
-  costGroup: string;
   note: string;
   bookmark: boolean;
   /** Bezuschlagte Position: included in the base of following surcharge positions. */
@@ -168,6 +164,11 @@ export interface BidderPrice {
   unitPrice?: Dec;
   quantity?: Dec;
   priceShares?: Dec[];
+  /**
+   * Gesamtbetrag as stated in the offer, only for the Rechenprüfung (priceCheck).
+   * Not written to the .aslv (AVAPLAN stores its own computed GB).
+   */
+  total?: Dec;
   /** Answers to Bietertextergänzungen, key = bt id inside long text. */
   bidderTexts?: Record<string, string>;
 }

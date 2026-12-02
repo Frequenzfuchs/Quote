@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Manager, RunEvent};
 
+pub mod logging;
+
 const MAX_BACKUPS: usize = 20;
 const LOCK_MAX_AGE_HOURS: i64 = 24;
 const BACKUP_DIR: &str = ".wonga-backup";
@@ -231,40 +233,64 @@ fn open_common(state: &LockRegistry, path: &Path) -> Result<(bool, Option<String
 
 // ---------- Commands ----------
 
+/// Logs a failed file command with path and error, passes the result through.
+fn logged<T>(op: &str, path: &str, r: Result<T, String>) -> Result<T, String> {
+    if let Err(e) = &r {
+        logging::write("error", "file", &format!("{op} fehlgeschlagen"), Some(serde_json::json!({ "op": op, "path": path, "error": e })));
+    }
+    r
+}
+
 #[tauri::command]
 fn doc_open(state: tauri::State<LockRegistry>, path: String) -> Result<OpenResult, String> {
-    let p = PathBuf::from(&path);
-    let content = fs::read_to_string(&p).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))?;
-    let (read_only, locked_by) = open_common(&state, &p)?;
-    Ok(OpenResult { content, read_only, locked_by })
+    let p2 = path.clone();
+    let r = (|| -> Result<OpenResult, String> {
+        let p = PathBuf::from(&path);
+        let content = fs::read_to_string(&p).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))?;
+        let (read_only, locked_by) = open_common(&state, &p)?;
+        Ok(OpenResult { content, read_only, locked_by })
+    })();
+    logged("doc_open", &p2, r)
 }
 
 #[tauri::command]
 fn doc_open_bytes(state: tauri::State<LockRegistry>, path: String) -> Result<OpenBytesResult, String> {
-    let p = PathBuf::from(&path);
-    let bytes = fs::read(&p).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))?;
-    let (read_only, locked_by) = open_common(&state, &p)?;
-    Ok(OpenBytesResult { bytes, read_only, locked_by })
+    let p2 = path.clone();
+    let r = (|| -> Result<OpenBytesResult, String> {
+        let p = PathBuf::from(&path);
+        let bytes = fs::read(&p).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))?;
+        let (read_only, locked_by) = open_common(&state, &p)?;
+        Ok(OpenBytesResult { bytes, read_only, locked_by })
+    })();
+    logged("doc_open_bytes", &p2, r)
 }
 
 #[tauri::command]
 fn doc_save(state: tauri::State<LockRegistry>, path: String, content: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    save_impl(&p, content.as_bytes())?;
-    if acquire_lock(&p)?.is_none() {
-        register(&state, &p);
-    }
-    Ok(())
+    let p2 = path.clone();
+    let r = (|| -> Result<(), String> {
+        let p = PathBuf::from(&path);
+        save_impl(&p, content.as_bytes())?;
+        if acquire_lock(&p)?.is_none() {
+            register(&state, &p);
+        }
+        Ok(())
+    })();
+    logged("doc_save", &p2, r)
 }
 
 #[tauri::command]
 fn doc_save_bytes(state: tauri::State<LockRegistry>, path: String, bytes: Vec<u8>) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    save_impl(&p, &bytes)?;
-    if acquire_lock(&p)?.is_none() {
-        register(&state, &p);
-    }
-    Ok(())
+    let p2 = path.clone();
+    let r = (|| -> Result<(), String> {
+        let p = PathBuf::from(&path);
+        save_impl(&p, &bytes)?;
+        if acquire_lock(&p)?.is_none() {
+            register(&state, &p);
+        }
+        Ok(())
+    })();
+    logged("doc_save_bytes", &p2, r)
 }
 
 #[tauri::command]
@@ -277,12 +303,48 @@ fn doc_close(state: tauri::State<LockRegistry>, path: String) -> Result<(), Stri
 
 #[tauri::command]
 fn file_read_bytes(path: String) -> Result<Vec<u8>, String> {
-    fs::read(&path).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))
+    let p2 = path.clone();
+    let r = (|| -> Result<Vec<u8>, String> {
+        fs::read(&path).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))
+    })();
+    logged("file_read_bytes", &p2, r)
 }
 
 #[tauri::command]
 fn file_write_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
-    fs::write(&path, bytes).map_err(|e| format!("Schreiben fehlgeschlagen: {e}"))
+    let p2 = path.clone();
+    let r = (|| -> Result<(), String> {
+        fs::write(&path, bytes).map_err(|e| format!("Schreiben fehlgeschlagen: {e}"))
+    })();
+    logged("file_write_bytes", &p2, r)
+}
+
+#[tauri::command]
+fn log_write(level: String, area: String, message: String, context: Option<serde_json::Value>) {
+    logging::write(&level, &area, &message, context);
+}
+
+#[tauri::command]
+fn log_dir() -> String {
+    logging::dir().map(|d| d.display().to_string()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn log_open_dir() -> Result<(), String> {
+    let d = logging::dir().ok_or("Kein Log-Verzeichnis")?;
+    logging::open_dir(d)
+}
+
+#[tauri::command]
+fn log_export_bundle(app: tauri::AppHandle, target_path: String) -> Result<usize, String> {
+    let d = logging::dir().ok_or("Kein Log-Verzeichnis")?;
+    let info = serde_json::json!({
+        "version": app.package_info().version.to_string(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "created": chrono::Local::now().to_rfc3339(),
+    });
+    logged("log_export_bundle", &target_path, logging::export_bundle(d, Path::new(&target_path), info))
 }
 
 #[tauri::command]
@@ -301,6 +363,18 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(LockRegistry::default())
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                logging::init(dir);
+            }
+            logging::write(
+                "info",
+                "app",
+                "Start",
+                Some(serde_json::json!({ "version": app.package_info().version.to_string(), "os": std::env::consts::OS })),
+            );
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             doc_open,
             doc_open_bytes,
@@ -309,7 +383,11 @@ pub fn run() {
             doc_close,
             file_read_bytes,
             file_write_bytes,
-            app_info
+            app_info,
+            log_write,
+            log_dir,
+            log_open_dir,
+            log_export_bundle
         ])
         .build(tauri::generate_context!())
         .expect("Fehler beim Start von Wonga");

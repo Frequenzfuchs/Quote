@@ -23,7 +23,10 @@
 | core/gaeb | GAEB XML 3.3 DA 81 bis 86, GAEB 90, GAEB 2000 Import | Modul 3 |
 | core/award, billing | Auftrag, Nachträge, Rechnungen, Zahlungen | Modul 4 |
 | core/qto | Mengenermittlung mit REB-Formeln und Variablen | Modul 5 |
-| core/project | `.asproj`, Projektexplorer, DIN 276:2018 projektweit | Modul 6 |
+| core/legacy/asproj | `.asproj` lesen und schreiben | Modul 1 |
+| core/pricecheck | Preisspiegel, Preisprüfung, Bieterverwaltung | Modul 2 |
+| core/import/offerCsv | KI-Angebotsimport "wonga-offer-csv v1" | Modul 1 |
+| core/log | austauschbarer Logger, Rust schreibt die Dateien | alle |
 | core/print | Druck und PDF in Drucksprache des LV | nach Modul 2 |
 
 ## Bieter-Modul

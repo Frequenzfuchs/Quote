@@ -10,6 +10,7 @@
  * linked by OZ. Every entry stores both, so a match works after the first
  * save as well. Entries without a match are kept as orphans.
  */
+import { errorInfo, log, snippet } from "./log";
 import type { Project } from "./legacy/asproj";
 import { attr } from "./legacy/xml";
 import type { BudgetSettings, Dec, Id, ImportOrigin, Lv, LvExtras, LvNode, OfferRef, PriceBasis } from "./model";
@@ -121,10 +122,14 @@ export function readSidecar(text: string | Uint8Array | null | undefined): Sidec
   if (!s.trim()) return null;
   try {
     const j = JSON.parse(s) as SidecarFile;
-    if (!j || typeof j !== "object" || j.format !== SIDECAR_FORMAT) return null;
+    if (!j || typeof j !== "object" || j.format !== SIDECAR_FORMAT) {
+      log.warn("sidecar", "Begleitdatei hat ein fremdes Format und wird ignoriert", { excerpt: snippet(s) });
+      return null;
+    }
     if (j.kind !== "lv" && j.kind !== "project") (j as { kind: string }).kind = "lv";
     return j;
-  } catch {
+  } catch (err) {
+    log.warn("sidecar", "Begleitdatei nicht lesbar, wird ignoriert", { excerpt: snippet(s), ...errorInfo(err) });
     return null;
   }
 }
