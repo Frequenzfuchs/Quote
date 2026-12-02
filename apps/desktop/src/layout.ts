@@ -4,7 +4,7 @@
  */
 import { createContext, useContext } from "react";
 
-export type Col = "oz" | "shortText" | "quantity" | "unit" | "unitPrice" | "total" | "costGroup" | "note";
+export type Col = "oz" | "shortText" | "quantity" | "unit" | "unitPrice" | "total" | "costGroup" | "note" | "markup" | "clientUnitPrice" | "clientTotal";
 export interface ColPref { id: Col; visible: boolean; width: number }
 
 export interface Layout {
@@ -32,11 +32,15 @@ export const DEFAULT_COLUMNS: ColPref[] = [
   { id: "total", visible: true, width: 120 },
   { id: "costGroup", visible: true, width: 56 },
   { id: "note", visible: false, width: 180 },
+  { id: "markup", visible: false, width: 80 },
+  { id: "clientUnitPrice", visible: false, width: 110 },
+  { id: "clientTotal", visible: false, width: 120 },
 ];
 
 export const DEFAULT_SECTIONS: Record<string, string[]> = {
-  lv: ["general", "more", "settings", "prices"],
-  pos: ["texts", "prices", "general", "qty", "note"],
+  lv: ["general", "more", "settings", "prices", "calc"],
+  group: ["calc"],
+  pos: ["texts", "prices", "calc", "general", "qty", "note"],
 };
 
 export function defaultLayout(): Layout {
@@ -58,8 +62,8 @@ export function defaultLayout(): Layout {
 /** Built-in named views. */
 export function presetViews(): Record<string, Layout> {
   const calc = defaultLayout();
-  calc.columns = calc.columns.map((c) => ({ ...c, visible: c.id !== "note" }));
-  calc.sections = { ...calc.sections, pos: ["prices", "texts", "general", "qty", "note"] };
+  calc.columns = calc.columns.map((c) => ({ ...c, visible: c.id !== "note" && c.id !== "costGroup" }));
+  calc.sections = { ...calc.sections, lv: ["calc", "prices", "general", "more", "settings"], pos: ["calc", "prices", "texts", "general", "qty", "note"] };
   calc.collapsed = ["lv:more", "lv:settings", "lv:general", "pos:general", "pos:texts"];
   const compact = defaultLayout();
   compact.density = "compact";

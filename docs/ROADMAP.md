@@ -13,9 +13,14 @@ Erledigt:
 - LV-Prüfung, erweiterte Funktionen, Rückgängig/Wiederherstellen, Lesezeichen, Notizen.
 - Oberfläche in DE, EN, KO. Planer- und Bieter-Modus.
 - Native Hülle: Sperren, atomares Speichern, Sicherungsstände. Build für Windows und macOS.
+- AVAPLAN-Format `.aslv` und `.asproj` lesen und schreiben, byte-treu. Begleitdatei `_wonga` für alles, was das Format nicht kann.
+- Kalkulation: Aufschlag je Projekt, LV, Gruppe und Position, Preisbasis (Kostenansatz, Bieter, importiertes Angebot), Spalten Aufschlag, Kunden-EP und Kunden-GB, Einkauf, Kunde und Marge in der Statusleiste, Übernahme der Kundenpreise in den Kostenansatz.
+- Kundenbudget als Excel: Layout International (Paris Studio) und Lokal (A4, SEUK SOW 4), LVs wählbar, Sprache, Fremdwährung mit Kurs, "Not included", Gate-Blatt.
+- Angebots-Import aus PDF und Text mit Prüfdialog, in das aktuelle LV oder als neues LV im Projekt.
 
 Offen in Modul 1:
-- AVAPLAN-Format `.aslv` lesen und schreiben (wartet auf Beispieldateien).
+- Logo im Budget-Export.
+- Remix-Skill für schwer lesbare Angebots-PDFs (Scans, verschobene Spalten).
 - Druck und PDF (LV, Deckblatt mit Platzhaltern, Kopfzeile).
 - Stamm-LVs, Einheitenliste, Shortcut-Einstellungen.
 - Projekt-Vorgaben für Steuersatz und Währung (kommt mit `.asproj`).

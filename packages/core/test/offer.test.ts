@@ -203,4 +203,18 @@ describe("offer to LV", () => {
     const sc = extractSidecar(lv);
     expect(sc.nodes!.filter((n) => n.origin?.supplier === "Tischlerei Holzwerk KG")).toHaveLength(4);
   });
+
+  it("keeps the OZ of existing groups when an offer is added", () => {
+    const lv = createLv();
+    lv.settings.ozMask.levels = [{ name: "A", digits: 2, step: 1 }, { name: "B", digits: 2, step: 1 }];
+    const a = createGroup("A");
+    const b = createGroup("B");
+    a.oz = "01";
+    b.oz = "05";
+    lv.nodes.push(a, b);
+    const g = addOfferToLv(lv, parseOfferText(DE_KAPUTT));
+    expect(a.oz).toBe("01");
+    expect(b.oz).toBe("05");
+    expect(g.oz).toBe("06");
+  });
 });

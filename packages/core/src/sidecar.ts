@@ -70,6 +70,12 @@ export interface ProjectBudgetSettings {
   foreignCurrency?: ForeignCurrency;
   notIncluded?: string[];
   footer?: string;
+  /** Local layout: add the Gate sheet. */
+  includeGate?: boolean;
+  /** VAT in percent for the export; default project VAT. */
+  vatRate?: Dec;
+  /** ISO code of the export currency; default LV currency. */
+  currencyCode?: string;
 }
 
 export interface ProjectLvExtras {

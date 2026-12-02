@@ -8,7 +8,7 @@
 import Decimal from "decimal.js";
 import { createGroup, createPosition, newId } from "../factory";
 import type { Dec, GroupNode, Id, ImportOrigin, Lv, LvNode, OfferRef, PositionNode } from "../model";
-import { renumber } from "../oz";
+import { renumber, suggestOz } from "../oz";
 import { emptyLvExtras } from "../sidecar";
 import { escapeHtml } from "../text";
 import { locate } from "../tree";
@@ -507,20 +507,24 @@ export function offerToLvNodes(result: OfferParseResult, opts: OfferToLvOptions 
 export function addOfferToLv(lv: Lv, result: OfferParseResult, opts: OfferToLvOptions & { parentId?: Id } = {}): GroupNode {
   const levels = lv.settings.ozMask.levels.length;
   let siblings: LvNode[] = lv.nodes;
+  let parent: GroupNode | null = null;
   let depth = 0;
   if (opts.parentId) {
     const loc = locate(lv, opts.parentId);
     const g = loc ? loc.siblings[loc.index] : null;
     if (!g || g.type !== "group") throw new Error("error.groupNotFound");
     siblings = g.children;
+    parent = g;
     depth = loc!.depth + 1;
   }
   if (levels > 0 && depth >= levels) throw new Error("error.noGroupLevelLeft");
   const built = offerToLvNodes(result, { ...opts, maxDepth: Math.max(1, levels - depth) });
+  // Number only the new group and its content; existing OZs stay as they are.
+  if (levels > 0) for (const g of built.nodes) g.oz = suggestOz(lv, parent, "group", depth);
   siblings.push(...built.nodes);
   lv.wonga ??= emptyLvExtras();
   Object.assign(lv.wonga.origins, built.origins);
   lv.wonga.offers.push(built.offer);
-  if (levels > 0) renumber(lv);
+  if (levels > 0) for (const g of built.nodes) renumber(lv, { scopeId: g.id });
   return built.nodes[0];
 }

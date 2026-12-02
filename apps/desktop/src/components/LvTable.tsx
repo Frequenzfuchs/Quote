@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  convertAmount, D, formatNumber, parseDecimalInput, type GroupNode, type Id, type Lv, type LvNode, type LvTotals, type PositionNode,
+  convertAmount, D, formatNumber, parseDecimalInput, type GroupNode, type Id, type Lv, type LvNode, type LvTotals, type PositionNode, type ClientPrices,
 } from "@ava/core";
 import { useI18n } from "../i18n";
 import type { Selection } from "../store";
@@ -15,6 +15,8 @@ interface Row {
 interface Props {
   lv: Lv;
   totals: LvTotals;
+  /** Client prices (purchase price plus markup). */
+  prices: ClientPrices;
   selection: Selection;
   onSelect: (s: Selection) => void;
   collapsed: Set<Id>;
@@ -121,6 +123,8 @@ export function LvTable(p: Props) {
 
   const editable = (n: LvNode | null, col: Col): boolean => {
     if (!n) return false;
+    if (col === "markup") return p.canEditPrices && (n.type === "position" || n.type === "group");
+    if (col === "clientUnitPrice" || col === "clientTotal") return false;
     if (n.type === "position") {
       if (col === "unitPrice") return p.canEditPrices && !disp && n.kind !== "surcharge";
       if (col === "total" || col === "oz") return col === "oz" && p.canEditStructure;
@@ -131,7 +135,9 @@ export function LvTable(p: Props) {
     return false;
   };
 
+  const ownMarkup = (id: Id) => lv.wonga?.nodeMarkups[id];
   const rawValue = (n: LvNode, col: Col): string => {
+    if (col === "markup") { const m = ownMarkup(n.id); return m === undefined || m === "" ? "" : formatNumber(m, 2, locale); }
     if (n.type === "position") {
       switch (col) {
         case "oz": return n.oz;
@@ -160,6 +166,7 @@ export function LvTable(p: Props) {
   const storedValue = (id: Id, col: Col): string | undefined => {
     const r = rows.find((x) => x.node?.id === id)?.node;
     if (!r) return undefined;
+    if (col === "markup") return ownMarkup(id) ?? "";
     if (r.type === "position") {
       if (col === "quantity") return r.kind === "surcharge" ? r.surchargePercent : r.quantity;
       return (r as unknown as Record<string, string>)[col];
@@ -173,7 +180,16 @@ export function LvTable(p: Props) {
     if (!editing) return;
     editRef.current = null;
     let value = editing.value;
-    if (editing.col === "quantity" || editing.col === "unitPrice") {
+    if (editing.col === "markup") {
+      const v = value.replace("%", "").trim();
+      const parsed = v === "" ? "" : parseDecimalInput(v);
+      if (parsed === null) {
+        p.onError(`"${value}"?`);
+        editRef.current = editing;
+        return;
+      }
+      value = parsed;
+    } else if (editing.col === "quantity" || editing.col === "unitPrice") {
       const parsed = parseDecimalInput(value);
       if (parsed === null) {
         p.onError(`"${value}"?`);
@@ -183,7 +199,7 @@ export function LvTable(p: Props) {
       value = parsed;
     }
     const old = storedValue(editing.id, editing.col);
-    const changed = editing.col === "quantity" || editing.col === "unitPrice" ? old === undefined || !D(old).eq(D(value)) : old !== value;
+    const changed = editing.col === "markup" ? (old ?? "") !== value : editing.col === "quantity" || editing.col === "unitPrice" ? old === undefined || !D(old).eq(D(value)) : old !== value;
     if (changed) p.onEdit(editing.id, editing.col, value);
     const col = editing.col;
     setEditing(null);
@@ -249,6 +265,15 @@ export function LvTable(p: Props) {
     } else p.onSelect({ primary: id, ids: [id] });
   };
 
+  /** Own markup in normal style, inherited markup muted with its source as tooltip. */
+  const markupCell = (id: Id) => {
+    const own = ownMarkup(id);
+    if (own !== undefined && own !== "") return <span className="markup-own">{formatNumber(own, 2, locale)} %</span>;
+    const cp = p.prices.positions.get(id);
+    if (!cp || cp.markupSource === "none") return null;
+    return <span className="muted" title={t(`calc.source.${cp.markupSource}`)}>{formatNumber(cp.markupPercent.toString(), 2, locale)} %</span>;
+  };
+
   const renderCell = (r: Row, col: Col) => {
     const n = r.node;
     if (editing && n && editing.id === n.id && editing.col === col) {
@@ -280,6 +305,8 @@ export function LvTable(p: Props) {
     if (!n) {
       if (col === "shortText") return <b>{lv.meta.lvName || t("node.lv")}</b>;
       if (col === "total") return <b>{money(totals.net.toString(), s.currency.decimals)}</b>;
+      if (col === "clientTotal") return <b>{money(p.prices.clientNet.toString(), s.currency.decimals)}</b>;
+      if (col === "markup") return lv.wonga?.markup ? <span>{formatNumber(lv.wonga.markup, 2, locale)} %</span> : null;
       return null;
     }
     if (n.type === "group") {
@@ -293,6 +320,8 @@ export function LvTable(p: Props) {
             {n.bookmark && <span className="bookmark" title="Lesezeichen">●</span>}
           </span>
         );
+      if (col === "markup") return markupCell(n.id);
+      if (col === "clientTotal") return money(p.prices.groups.get(n.id)?.client.toString(), s.currency.decimals);
       if (col === "total") return <span title={tt && !tt.discount.isZero() ? `${t("sum.discount")}: ${money(tt.discount.toString(), s.currency.decimals)}` : undefined}>{money(tt?.net?.toString(), s.currency.decimals)}{tt && !tt.discount.isZero() && <span className="tri-green" />}</span>;
       return null;
     }
@@ -331,6 +360,19 @@ export function LvTable(p: Props) {
         return <span className={tt && !tt.summed ? "muted paren" : ""}>{money(tt?.net?.toString(), s.currency.decimals)}{tt && !tt.discount.isZero() && <span className="tri-green" />}</span>;
       case "costGroup": return pos.costGroup;
       case "note": return <span className="note-cell">{pos.note}</span>;
+      case "markup": return pos.kind === "surcharge" ? "" : markupCell(pos.id);
+      case "clientUnitPrice": {
+        const cp = p.prices.positions.get(pos.id);
+        if (pos.kind === "surcharge") return "";
+        if (!cp || cp.missing) return <span className="muted" title={t("calc.missing")}>?</span>;
+        return money(cp.clientUnitPrice?.toString(), s.unitPriceDecimals);
+      }
+      case "clientTotal": {
+        const cp = p.prices.positions.get(pos.id);
+        if (!cp || cp.missing || pos.kind === "surcharge") return "";
+        if (cp.optional) return <span className="muted">{t("cell.onlyUnitPrice")}</span>;
+        return <span className={cp.summed ? "" : "muted paren"}>{money(cp.clientTotal?.toString(), s.currency.decimals)}</span>;
+      }
     }
   };
 
@@ -344,7 +386,7 @@ export function LvTable(p: Props) {
             onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-wonga-col")) { e.preventDefault(); setColOver(c.id); } }}
             onDragLeave={() => setColOver(null)}
             onDrop={(e) => { setColOver(null); const from = e.dataTransfer.getData("application/x-wonga-col") as Col; if (from) { e.preventDefault(); moveCol(from, c.id); } }}>
-            <span className="h-label">{t(`col.${c.id}`)}{(c.id === "unitPrice" || c.id === "total") && ` [${disp ? disp.symbol : s.currency.symbol}]`}</span>
+            <span className="h-label">{t(`col.${c.id}`)}{(c.id === "unitPrice" || c.id === "total" || c.id === "clientUnitPrice" || c.id === "clientTotal") && ` [${disp ? disp.symbol : s.currency.symbol}]`}</span>
             <span className="col-resize" onPointerDown={(e) => startResize(e, c)} onClick={(e) => e.stopPropagation()} onDoubleClick={() => setCol(c.id, { width: DEFAULT_COLUMNS.find((d) => d.id === c.id)!.width })} />
           </div>
         ))}

@@ -156,3 +156,28 @@ export async function appInfo(): Promise<{ version: string; os: string; user: st
   if (isTauri) return invoke("app_info");
   return { version: "0.1.0", os: "browser", user: "", host: "" };
 }
+
+/** Read a file if it exists (Tauri only). Missing or unreadable files return null. */
+export async function readBytesAt(path: string): Promise<Uint8Array | null> {
+  if (!isTauri) return null;
+  try {
+    return new Uint8Array(await invoke<number[]>("file_read_bytes", { path }));
+  } catch {
+    return null;
+  }
+}
+
+/** Write a file without backup or lock, e.g. a "_wonga" sidecar (Tauri only). */
+export async function writeBytesAt(path: string, bytes: Uint8Array | string): Promise<void> {
+  if (!isTauri) return;
+  const b = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
+  await invoke("file_write_bytes", { path, bytes: Array.from(b) });
+}
+
+/** Browser download of a generated file (no-op in Tauri). */
+export function downloadFile(name: string, data: string | Uint8Array, mime = "application/octet-stream"): void {
+  if (!isTauri) download(name, data, mime);
+}
+
+/** Pick any file and return name, bytes (Tauri and browser). Alias with a clearer name. */
+export const pickFile = pickAndReadBytes;

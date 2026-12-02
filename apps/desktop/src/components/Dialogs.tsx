@@ -3,11 +3,11 @@ import { checkLv, CURRENCY_PRESETS, D, parseDecimalInput, type Currency, type Id
 import { LANGUAGES, useI18n, type Lang } from "../i18n";
 import { formatSupports, type Prefs } from "../prefs";
 
-export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode }) {
+export function Modal({ title, onClose, children, footer, className }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; className?: string }) {
   const { t } = useI18n();
   return (
     <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className={`modal ${className ?? ""}`} role="dialog" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <span>{title}</span>
           <button onClick={onClose} aria-label={t("dlg.close")}>✕</button>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   CURRENCY_PRESETS, D, formatMoney, formatNumber, maskToString, parseDecimalInput, positions, splitShares, sumShares,
-  type Discount, type GroupNode, type Lv, type LvTotals, type PositionKind, type PositionNode, type TextNode,
+  emptyLvExtras, type ClientPrices, type Discount, type GroupNode, type Lv, type LvTotals, type PositionKind, type PositionNode, type TextNode,
 } from "@ava/core";
 import { LANGUAGES, useI18n } from "../i18n";
 import { useLayout } from "../layout";
@@ -18,6 +18,32 @@ interface Props {
   canEditSettings: boolean;
   stripPaste: boolean;
   update: (fn: (lv: Lv) => void) => void;
+  prices: ClientPrices;
+  /** Project default markup; undefined without project. */
+  projectMarkup?: { value?: string; onChange: (v?: string) => void } | null;
+}
+
+/** Sets or clears a markup override on a node (stored in the sidecar). */
+function setNodeMarkup(d: Lv, id: string, v?: string) {
+  d.wonga ??= emptyLvExtras();
+  if (v === undefined || v === "") delete d.wonga.nodeMarkups[id];
+  else d.wonga.nodeMarkups[id] = v;
+}
+
+function CalcSummary({ lv, prices }: { lv: Lv; prices: ClientPrices }) {
+  const { t, locale } = useI18n();
+  const c = lv.settings.currency;
+  const pct = prices.purchaseNet.isZero() ? null : prices.markupAmount.div(prices.purchaseNet).mul(100);
+  return (
+    <div className="sums">
+      <div className="sum-row"><span>{t("calc.purchaseNet")}</span><span>{formatMoney(prices.purchaseNet, c, locale)}</span></div>
+      <div className="sum-row strong"><span>{t("calc.clientNet")}</span><span>{formatMoney(prices.clientNet, c, locale)}</span></div>
+      <div className="sum-row"><span>{t("calc.margin")}</span><span>{formatMoney(prices.markupAmount, c, locale)}{pct ? ` (${formatNumber(pct.toString(), 1, locale)} %)` : ""}</span></div>
+      <div className="sum-row"><span>{t("sum.vat", { rate: formatNumber(lv.settings.vatRate, 1, locale) })}</span><span>{formatMoney(prices.vat, c, locale)}</span></div>
+      <div className="sum-row strong"><span>{t("calc.clientGross")}</span><span>{formatMoney(prices.clientGross, c, locale)}</span></div>
+      {prices.missingCount > 0 && <div className="sum-row bad"><span>{t("calc.missingCount", { n: prices.missingCount })}</span><span /></div>}
+    </div>
+  );
 }
 
 /* ---------- small field helpers ---------- */
@@ -148,7 +174,7 @@ function Totals({ lv, totals }: { lv: Lv; totals: LvTotals }) {
   );
 }
 
-function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
+function LvProps({ lv, totals, readOnly, update, canEditSettings, canEditPrices, prices, projectMarkup }: Props) {
   const { t } = useI18n();
   const ro = readOnly || !canEditSettings;
   const m = lv.meta;
@@ -289,12 +315,40 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings }: Props) {
             <Totals lv={lv} totals={totals} />
           </>
         </Section>
+        <Section scope="lv" id="calc" label={t("props.calc")}>
+          <>
+            <p className="hint">{t("calc.hint")}</p>
+            <div className="row3">
+              {projectMarkup && (
+                <Field label={t("calc.projectMarkup")}>
+                  <Num value={projectMarkup.value} decimals={2} disabled={readOnly || !canEditPrices} onChange={projectMarkup.onChange} />
+                </Field>
+              )}
+              <Field label={t("calc.lvMarkup")} title={t("calc.inheritHint")}>
+                <Num value={lv.wonga?.markup} decimals={2} disabled={readOnly || !canEditPrices} onChange={(v) => update((d) => { d.wonga ??= emptyLvExtras(); d.wonga.markup = v; })} />
+              </Field>
+            </div>
+            <Field label={t("calc.basis")} wide>
+              <select value={basisKey(lv)} disabled={readOnly || !canEditPrices} onChange={(e) => update((d) => {
+                d.wonga ??= emptyLvExtras();
+                const [type, id] = e.target.value.split(":");
+                d.wonga.priceBasis = type === "bidder" ? { type: "bidder", bidderId: id } : type === "offer" ? { type: "offer", offerId: id || undefined } : { type: "cost" };
+              })}>
+                <option value="cost">{t("calc.basis.cost")}</option>
+                {lv.bidders.map((b) => <option key={b.id} value={`bidder:${b.id}`}>{t("calc.basis.bidder", { name: b.name || b.legacyId || b.id })}</option>)}
+                {(lv.wonga?.offers.length ?? 0) > 0 && <option value="offer:">{t("calc.basis.offerAll")}</option>}
+                {lv.wonga?.offers.map((o) => <option key={o.id} value={`offer:${o.id}`}>{t("calc.basis.offer", { name: [o.supplier, o.offerNo].filter(Boolean).join(" ") || o.id })}</option>)}
+              </select>
+            </Field>
+            <CalcSummary lv={lv} prices={prices} />
+          </>
+        </Section>
       </div>
     </div>
   );
 }
 
-function GroupProps({ lv, totals, node, readOnly, update, canEditStructure }: Props & { node: GroupNode }) {
+function GroupProps({ lv, totals, node, readOnly, update, canEditStructure, canEditPrices, prices }: Props & { node: GroupNode }) {
   const { t, locale } = useI18n();
   const tt = totals.nodes.get(node.id);
   const set = (fn: (g: GroupNode) => void) => update((d) => {
@@ -314,6 +368,17 @@ function GroupProps({ lv, totals, node, readOnly, update, canEditStructure }: Pr
           {tt && !tt.discount.isZero() && <div className="sum-row"><span>{t("sum.discount")}</span><span>- {formatMoney(tt.discount, lv.settings.currency, locale)}</span></div>}
           <div className="sum-row strong"><span>{t("sum.net")}</span><span>{formatMoney(tt?.net, lv.settings.currency, locale)}</span></div>
         </div>
+        <Section scope="group" id="calc" label={t("props.calc")}>
+          <>
+            <Field label={t("calc.nodeMarkup")} title={t("calc.inheritHint")}>
+              <Num value={lv.wonga?.nodeMarkups[node.id]} decimals={2} disabled={readOnly || !canEditPrices} onChange={(v) => update((d) => setNodeMarkup(d, node.id, v))} />
+            </Field>
+            <div className="sums">
+              <div className="sum-row"><span>{t("calc.purchaseNet")}</span><span>{formatMoney(prices.groups.get(node.id)?.purchase, lv.settings.currency, locale)}</span></div>
+              <div className="sum-row strong"><span>{t("calc.clientNet")}</span><span>{formatMoney(prices.groups.get(node.id)?.client, lv.settings.currency, locale)}</span></div>
+            </div>
+          </>
+        </Section>
       </div>
     </div>
   );
@@ -349,7 +414,7 @@ function TextProps({ node, readOnly, update, canEditStructure, stripPaste }: Pro
 
 const KINDS: PositionKind[] = ["normal", "contingent", "contingentWithTotal", "base", "alternative", "surcharge"];
 
-function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, canEditPrices, stripPaste }: Props & { node: PositionNode }) {
+function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, canEditPrices, stripPaste, prices }: Props & { node: PositionNode }) {
   const { t, locale } = useI18n();
   const s = lv.settings;
   const ro = readOnly || !canEditStructure;
@@ -452,6 +517,9 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
             </div>
           </>
         </Section>
+        <Section scope="pos" id="calc" label={t("props.calc")}>
+          <PositionCalc lv={lv} node={node} prices={prices} disabled={readOnly || !canEditPrices} update={update} />
+        </Section>
         <Section scope="pos" id="qty" label={t("props.quantity")} disabled>{null}</Section>
         <Section scope="pos" id="note" label={t("props.note")}>
           <Field label={t("f.note")} wide>
@@ -460,5 +528,41 @@ function PositionProps({ lv, totals, node, readOnly, update, canEditStructure, c
         </Section>
       </div>
     </div>
+  );
+}
+
+function basisKey(lv: Lv): string {
+  const b = lv.wonga?.priceBasis;
+  if (b?.type === "bidder") return `bidder:${b.bidderId}`;
+  if (b?.type === "offer") return `offer:${b.offerId ?? ""}`;
+  return "cost";
+}
+
+function PositionCalc({ lv, node, prices, disabled, update }: { lv: Lv; node: PositionNode; prices: ClientPrices; disabled: boolean; update: Props["update"] }) {
+  const { t, locale } = useI18n();
+  const s = lv.settings;
+  const cp = prices.positions.get(node.id);
+  const origin = lv.wonga?.origins[node.id];
+  const money = (v: { toString(): string } | null | undefined, dec: number) => (v === null || v === undefined ? "?" : `${formatNumber(v.toString(), dec, locale)} ${s.currency.symbol}`);
+  return (
+    <>
+      <Field label={t("calc.nodeMarkup")} title={t("calc.inheritHint")}>
+        <Num value={lv.wonga?.nodeMarkups[node.id]} decimals={2} disabled={disabled || node.kind === "surcharge"} onChange={(v) => update((d) => setNodeMarkup(d, node.id, v))} />
+      </Field>
+      {cp && (
+        <div className="sums">
+          <div className="sum-row"><span>{t("calc.effective")}</span><span>{formatNumber(cp.markupPercent.toString(), 2, locale)} % ({t(`calc.source.${cp.markupSource}`)})</span></div>
+          <div className="sum-row"><span>{t("calc.purchaseUnitPrice")}</span><span>{money(cp.purchaseUnitPrice, s.unitPriceDecimals)}</span></div>
+          <div className="sum-row strong"><span>{t("col.clientUnitPrice")}</span><span>{money(cp.clientUnitPrice, s.unitPriceDecimals)}</span></div>
+          <div className="sum-row"><span>{t("col.clientTotal")}</span><span>{cp.optional ? t("cell.onlyUnitPrice") : money(cp.clientTotal, s.currency.decimals)}</span></div>
+        </div>
+      )}
+      {origin && (
+        <p className="hint">
+          {t("calc.origin", { src: origin.source, who: [origin.supplier, origin.offerNo, origin.date].filter(Boolean).join(", ") || "-" })}
+          {origin.confidence !== undefined && ` (${Math.round(origin.confidence * 100)} %)`}
+        </p>
+      )}
+    </>
   );
 }
