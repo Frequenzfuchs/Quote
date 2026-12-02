@@ -3,18 +3,18 @@ import {
   bulkEdit, cloneWithNewIds, codecForExtension, convertLv, createGroup, createLv, createPosition, createText, CURRENCY_PRESETS,
   D, exportLvToExcel, findNode, formatMoney, formatNumber, importLvFromExcel, insertNode, locate, moveNodes,
   aslvCodec, isAsproj, normalizeForAslv, readAsproj, updateProjectLv, writeAsproj, type Project,
-  partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, sampleLv, splitShares, StructureError, suggestOz, walk,
+  partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, splitShares, StructureError, suggestOz, walk,
   type Id, type Lv, type LvNode, type TextKind,
   addOfferToLv, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
   emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, sidecarName, writeSidecar,
   type ForeignCurrency, type ProjectExtras,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
-import { can, formatSupports, loadPrefs, savePrefs, type Prefs } from "./prefs";
+import { can, formatSupports, loadPrefs, savePrefs, touchRecent, type Prefs, type RecentFile } from "./prefs";
 import { clamp, defaultLayout, LayoutContext, normalizeLayout, presetViews, type Layout, type LayoutApi } from "./layout";
 import { unzipSync } from "fflate";
 import {
-  appInfo, baseName, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes,
+  appInfo, baseName, type OpenedBytes, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes,
   saveDocBytes, saveTextAt, writeBytesAs, readBytesAt, writeBytesAt, downloadFile,
 } from "./platform";
 import { BudgetDialog, initialBudgetForm, type BudgetForm } from "./components/BudgetDialog";
@@ -23,9 +23,12 @@ import { useDocument, type Selection } from "./store";
 import { LvTable } from "./components/LvTable";
 import { Icon } from "./components/Icon";
 import { PropertiesPanel } from "./components/PropertiesPanel";
+import { PriceCheckView } from "./components/PriceCheckView";
+import { PriceComparisonView } from "./components/PriceComparisonView";
 import { BulkDialog, CheckDialog, ConvertDialog, ExcelExportDialog, Modal, PartialImportDialog, SettingsDialog } from "./components/Dialogs";
 
-type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortcut?: string; checked?: boolean } | "sep";
+type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortcut?: string; checked?: boolean; title?: string } | "sep";
+type Module = "lv" | "bids" | "comparison";
 type DialogKind = null | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about" | "budget" | "offer";
 
 const DOC_FILTERS = [
@@ -47,16 +50,16 @@ const XLS_FILTERS = [{ name: "Excel / CSV", extensions: ["xlsx", "xls", "csv"] }
 const CLIP_TAG = "wonga-nodes";
 let clipFallback = "";
 
-function Menu({ label, items }: { label: string; items: MenuItem[] }) {
+function Menu({ label, items, title }: { label: string; items: MenuItem[]; title?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="menu" onMouseLeave={() => setOpen(false)}>
-      <button className={open ? "on" : ""} onClick={() => setOpen(!open)}>{label}</button>
+      <button className={open ? "on" : ""} onClick={() => setOpen(!open)} title={title}>{label}</button>
       {open && (
         <div className="menu-pop">
           {items.map((it, i) =>
             it === "sep" ? <hr key={i} /> : (
-              <button key={i} disabled={it.disabled} onClick={() => { setOpen(false); it.action?.(); }}>
+              <button key={i} disabled={it.disabled} title={it.title} onClick={() => { setOpen(false); it.action?.(); }}>
                 <span className="mi-check">{it.checked ? "✓" : ""}</span>
                 <span className="mi-label">{it.label}</span>
                 <span className="mi-short">{it.shortcut}</span>
@@ -130,12 +133,9 @@ export default function App() {
   };
   const layoutApi: LayoutApi = {
     sectionOrder: (scope) => L.sections[scope] ?? [],
-    isCollapsed: (scope, id) => L.collapsed.includes(`${scope}:${id}`),
-    toggleSection: (scope, id) => {
-      const k = `${scope}:${id}`;
-      setLayout({ collapsed: L.collapsed.includes(k) ? L.collapsed.filter((x) => x !== k) : [...L.collapsed, k] });
-    },
     setSectionOrder: (scope, order) => setLayout({ sections: { ...L.sections, [scope]: order } }),
+    activeTab: (scope) => L.activeTab[scope],
+    setActiveTab: (scope, id) => setLayout({ activeTab: { ...L.activeTab, [scope]: id } }),
     unsupportedTitle: "",
   };
   const i18n = useMemo(() => translator(prefs.lang), [prefs.lang]);
@@ -150,6 +150,19 @@ export default function App() {
   const [toast, setToast] = useState<{ msg: string; kind: "info" | "error" } | null>(null);
   const [version, setVersion] = useState("0.1.0");
   const [proj, setProj] = useState<ProjectState | null>(null);
+  const [module, setModule] = useState<Module>("lv");
+
+  /** Updates the "recently used" list (start page). */
+  const addRecent = (path: string, name: string, kind: RecentFile["kind"]) => setPrefsState((cur) => {
+    const next = { ...cur, recent: touchRecent(cur.recent, { path, name, kind }) };
+    savePrefs(next);
+    return next;
+  });
+  const setRecent = (recent: RecentFile[]) => setPrefsState((cur) => {
+    const next = { ...cur, recent };
+    savePrefs(next);
+    return next;
+  });
 
   layoutApi.unsupportedTitle = t("fmt.unsupported");
   const projectMarkup = proj?.project.wonga?.markup;
@@ -203,7 +216,6 @@ export default function App() {
   };
 
   const fileNew = () => startDoc(createLv());
-  const fileSample = () => startDoc(sampleLv());
 
   const loadLvBytes = async (bytes: Uint8Array, meta: { path: string | null; name: string; readOnly: boolean; lockedBy: string | null }, sidecar?: Uint8Array | null) => {
     const next = applySidecar(readLv(bytes), readSidecar(sidecar));
@@ -251,22 +263,46 @@ export default function App() {
     try {
       const r = await pickAndOpenBytes(DOC_FILTERS);
       if (!r) return;
+      await openOpened(r);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  /** Opens a recent entry by path (desktop app only). A missing file can be removed from the list. */
+  const openRecent = async (e: RecentFile) => {
+    if (!isTauri) return info(t("recent.browserHint"));
+    if (!(await confirmDiscard())) return;
+    let r: OpenedBytes;
+    try {
+      r = await openBytesAt(e.path);
+    } catch {
+      if (await confirmDialog(t("recent.missing", { path: e.path }))) setRecent(prefs.recent.filter((x) => x.path !== e.path));
+      return;
+    }
+    try { await openOpened(r); } catch (err) { fail(err); }
+  };
+
+  /** Shared open logic for a picked or recent file (zip, project or LV). */
+  const openOpened = async (r: OpenedBytes) => {
+    const recentPath = isTauri ? r.path : r.name;
+    {
       const ext = r.name.split(".").pop()?.toLowerCase() ?? "";
       if (ext === "zip") {
         const files = new Map<string, Uint8Array>();
         for (const [k, v] of Object.entries(unzipSync(r.bytes))) files.set(baseName(k).toLowerCase(), v);
         const pf = [...files.keys()].find((k) => k.endsWith(".asproj"));
-        if (pf) return await openProject(readAsproj(files.get(pf)!), null, files, pf);
+        if (pf) { await openProject(readAsproj(files.get(pf)!), null, files, pf); return addRecent(recentPath, r.name, "project"); }
         const lf = [...files.keys()].find((k) => k.endsWith(".aslv"));
         if (!lf) return fail(new Error("project.emptyZip"));
         setProj(null);
-        return await loadLvBytes(files.get(lf)!, { path: null, name: lf, readOnly: false, lockedBy: null }, files.get(sidecarName(lf)));
+        await loadLvBytes(files.get(lf)!, { path: null, name: lf, readOnly: false, lockedBy: null }, files.get(sidecarName(lf)));
+        return addRecent(recentPath, r.name, "lv");
       }
-      if (ext === "asproj" || isAsproj(r.bytes)) return await openProject(readAsproj(r.bytes), isTauri ? r.path : null);
+      if (ext === "asproj" || isAsproj(r.bytes)) { await openProject(readAsproj(r.bytes), isTauri ? r.path : null); return addRecent(recentPath, r.name, "project"); }
       if (proj && !proj.project.lvs.some((x) => x.fileName.toLowerCase() === r.name.toLowerCase())) setProj(null);
       await loadLvBytes(r.bytes, { path: isTauri ? r.path : null, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, isTauri ? await readBytesAt(sidecarName(r.path)) : null);
-    } catch (e) {
-      fail(e);
+      addRecent(recentPath, r.name, "lv");
     }
   };
 
@@ -283,6 +319,7 @@ export default function App() {
       const name = baseName(path);
       await saveLvSidecar(path, name, lv);
       docApi.markSaved(isTauri ? path : (null as unknown as string), name);
+      addRecent(isTauri ? path : name, name, "lv");
       if (proj && (!proj.path || dirOf(proj.path) === dirOf(path))) {
         const project = updateProjectLv(proj.project, name, lv);
         if (!isTauri && proj.sidecarDirty) {
@@ -449,6 +486,8 @@ export default function App() {
         includeGate: f.includeGate,
         footer: f.footer || undefined,
         defaultMarkup: project?.wonga?.markup,
+        // undefined = default Cheil logo from the core, null = no logo (Extras > Einstellungen > Firmendaten).
+        ...(prefs.company.showLogo ? {} : { logo: null }),
       });
       const name = safeName(base.name || lv.meta.lvName || "Budget");
       if (await writeBytesAs(`${name}_Budget_${f.layout === "local" ? "lokal" : "international"}.xlsx`, bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) info(t("budget.done"));
@@ -655,7 +694,6 @@ export default function App() {
           if (n.priceShares) n.priceShares = splitShares(value, n.priceShares, d.settings.unitPriceDecimals);
           n.unitPrice = value;
         }
-        if (field === "costGroup") n.costGroup = value;
         if (field === "note") n.note = value;
       } else if (n.type === "group") {
         if (field === "oz") n.oz = value;
@@ -697,7 +735,6 @@ export default function App() {
         quantity: b.quantity ? D(b.quantity.replace(",", ".")).toString() : undefined,
         unitPrice: b.unitPrice ? D(b.unitPrice.replace(",", ".")).toString() : undefined,
         unit: b.unit,
-        costGroup: b.costGroup,
         unitPriceSurchargePercent: b.unitPriceSurchargePercent ? D(b.unitPriceSurchargePercent.replace(",", ".")).toString() : undefined,
         clearNotes: b.clearNotes,
         resetKind: b.resetKind,
@@ -729,95 +766,110 @@ export default function App() {
   /* ---------- menus ---------- */
 
   const has = !!lv;
-  const menus: { label: string; items: MenuItem[] }[] = [
+  /** Reasons shown in tooltips when an action is grey. */
+  const why = {
+    doc: t("why.needDoc"), sel: t("why.needSel"), edit: t("why.noEdit"), fmt: t("why.format"), later: t("why.later"),
+    proj: t("why.needProject"), undo: t("why.nothingUndo"), redo: t("why.nothingRedo"), props: t("why.needProps"), view: t("why.needOwnView"),
+  };
+  /** First matching reason of [condition, reason] pairs. */
+  const off = (...pairs: [boolean, string][]) => { const hit = pairs.find((x) => x[0]); return { disabled: !!hit, reason: hit?.[1] }; };
+  const tip = (key: string, o: { disabled?: boolean; reason?: string } = {}) => [t(`tip.${key}`), o.disabled ? o.reason : ""].filter(Boolean).join(" ");
+  const mi = (key: string, action: (() => void) | undefined, o: { disabled?: boolean; reason?: string; shortcut?: string; checked?: boolean; label?: string } = {}): MenuItem =>
+    ({ label: o.label ?? t(key), action, disabled: o.disabled, shortcut: o.shortcut, checked: o.checked, title: tip(key, o) });
+  const noStruct = (): [boolean, string] => [!canStruct, why.edit];
+  const menus: { label: string; title: string; items: MenuItem[] }[] = [
     {
-      label: t("menu.file"),
+      label: t("menu.file"), title: t("tip.menu.file"),
       items: [
-        { label: t("file.new"), action: fileNew, shortcut: "Ctrl+N", disabled: !can(P, "editStructure") },
-        { label: t("file.sample"), action: fileSample },
-        { label: t("file.open"), action: fileOpen, shortcut: "Ctrl+O" },
-        { label: t("file.save"), action: () => fileSave(false), disabled: !has, shortcut: "Ctrl+S" },
-        { label: t("file.saveAs"), action: () => fileSave(true), disabled: !has, shortcut: "Ctrl+Shift+S" },
+        mi("file.new", fileNew, { shortcut: "Ctrl+N", ...off([!can(P, "editStructure"), why.edit]) }),
+        mi("file.open", fileOpen, { shortcut: "Ctrl+O" }),
+        mi("file.save", () => fileSave(false), { shortcut: "Ctrl+S", ...off([!has, why.doc]) }),
+        mi("file.saveAs", () => fileSave(true), { shortcut: "Ctrl+Shift+S", ...off([!has, why.doc]) }),
         "sep",
-        { label: t("file.importExcel"), action: importExcel, disabled: !can(P, "excelImport") },
-        { label: t("file.partialExcel"), action: () => setDialog("partial"), disabled: !has || !canStruct },
-        { label: t("file.exportExcel"), action: () => setDialog("excelExport"), disabled: !has },
-        { label: t("file.importOffer"), action: () => setDialog("offer"), disabled: !can(P, "editStructure") || (has && !canStruct) },
-        { label: t("file.exportBudget"), action: () => setDialog("budget"), disabled: !has },
-        { label: t("file.importGaeb"), disabled: true },
-        { label: t("file.exportGaeb"), disabled: true },
-        { label: t("file.print"), disabled: true },
+        mi("file.importExcel", importExcel, off([!can(P, "excelImport"), why.edit])),
+        mi("file.partialExcel", () => setDialog("partial"), off([!has, why.doc], noStruct())),
+        mi("file.exportExcel", () => setDialog("excelExport"), off([!has, why.doc])),
+        mi("file.importOffer", () => setDialog("offer"), off([!can(P, "editStructure") || (has && !canStruct), why.edit])),
+        mi("file.exportBudget", () => setDialog("budget"), off([!has, why.doc])),
+        mi("file.importGaeb", undefined, off([true, why.later])),
+        mi("file.exportGaeb", undefined, off([true, why.later])),
+        mi("file.print", undefined, off([true, why.later])),
         "sep",
-        { label: t("file.close"), action: fileClose, disabled: !has },
-        { label: t("project.close"), action: closeProject, disabled: !proj },
+        mi("file.close", fileClose, off([!has, why.doc])),
+        mi("project.close", closeProject, off([!proj, why.proj])),
       ],
     },
     {
-      label: t("menu.edit"),
+      label: t("menu.edit"), title: t("tip.menu.edit"),
       items: [
-        { label: t("edit.undo"), action: docApi.undo, disabled: !docApi.canUndo, shortcut: "Ctrl+Z" },
-        { label: t("edit.redo"), action: docApi.redo, disabled: !docApi.canRedo, shortcut: "Ctrl+Y" },
+        mi("edit.undo", docApi.undo, { shortcut: "Ctrl+Z", ...off([!docApi.canUndo, why.undo]) }),
+        mi("edit.redo", docApi.redo, { shortcut: "Ctrl+Y", ...off([!docApi.canRedo, why.redo]) }),
         "sep",
-        { label: t("edit.copy"), action: copy, disabled: !sel.ids.length, shortcut: "Ctrl+C" },
-        { label: t("edit.paste"), action: paste, disabled: !canStruct, shortcut: "Ctrl+V" },
-        { label: t("edit.delete"), action: () => deleteSelected(), disabled: !sel.ids.length || !canStruct, shortcut: "Entf" },
+        mi("edit.copy", copy, { shortcut: "Ctrl+C", ...off([!sel.ids.length, why.sel]) }),
+        mi("edit.paste", paste, { shortcut: "Ctrl+V", ...off([!has, why.doc], noStruct()) }),
+        mi("edit.delete", () => deleteSelected(), { shortcut: "Entf", ...off([!sel.ids.length, why.sel], noStruct()) }),
         "sep",
-        { label: t("edit.renumber"), action: () => doRenumber(false), disabled: !canStruct },
-        { label: t("edit.renumberContinuous"), action: () => doRenumber(true), disabled: !canStruct },
-        { label: t("edit.bookmark"), action: toggleBookmark, disabled: !sel.ids.length || doc.readOnly },
-        { label: t("edit.bulk"), action: () => setDialog("bulk"), disabled: !has || !canStruct || !can(P, "bulk") },
+        mi("edit.renumber", () => doRenumber(false), off([!has, why.doc], noStruct())),
+        mi("edit.renumberContinuous", () => doRenumber(true), off([!has, why.doc], noStruct())),
+        mi("edit.bookmark", toggleBookmark, off([!sel.ids.length, why.sel], [doc.readOnly, why.edit])),
+        mi("edit.bulk", () => setDialog("bulk"), off([!has, why.doc], [!canStruct || !can(P, "bulk"), why.edit])),
       ],
     },
     {
-      label: t("menu.view"),
+      label: t("menu.view"), title: t("tip.menu.view"),
       items: [
-        { label: t("view.toolbar"), checked: L.toolbar, action: () => setLayout({ toolbar: !L.toolbar }) },
-        { label: t("view.projectPanel"), checked: L.project && !!proj, disabled: !proj, action: () => setLayout({ project: !L.project }) },
-        { label: t("view.properties"), checked: L.props, action: () => setLayout({ props: !L.props }) },
-        { label: t("view.dockRight"), checked: L.propsDock === "right", disabled: !L.props, action: () => setLayout({ propsDock: "right" }) },
-        { label: t("view.dockBottom"), checked: L.propsDock === "bottom", disabled: !L.props, action: () => setLayout({ propsDock: "bottom" }) },
-        { label: t("view.compact"), checked: L.density === "compact", action: () => setLayout({ density: L.density === "compact" ? "normal" : "compact" }) },
+        mi("view.toolbar", () => setLayout({ toolbar: !L.toolbar }), { checked: L.toolbar }),
+        mi("view.projectPanel", () => setLayout({ project: !L.project }), { checked: L.project && !!proj, ...off([!proj, why.proj]) }),
+        mi("view.properties", () => setLayout({ props: !L.props }), { checked: L.props }),
+        mi("view.dockRight", () => setLayout({ propsDock: "right" }), { checked: L.propsDock === "right", ...off([!L.props, why.props]) }),
+        mi("view.dockBottom", () => setLayout({ propsDock: "bottom" }), { checked: L.propsDock === "bottom", ...off([!L.props, why.props]) }),
+        mi("view.compact", () => setLayout({ density: L.density === "compact" ? "normal" : "compact" }), { checked: L.density === "compact" }),
         "sep",
-        { label: t("view.columns.costGroup"), checked: L.columns.find((c) => c.id === "costGroup")?.visible, action: () => setLayout({ columns: L.columns.map((c) => (c.id === "costGroup" ? { ...c, visible: !c.visible } : c)) }) },
-        { label: t("view.columns.calc"), checked: L.columns.some((c) => c.id === "clientTotal" && c.visible), action: () => {
+        mi("view.columns.calc", () => {
           const on = !L.columns.some((c) => c.id === "clientTotal" && c.visible);
           setLayout({ columns: L.columns.map((c) => (["markup", "clientUnitPrice", "clientTotal"].includes(c.id) ? { ...c, visible: on } : c)) });
-        } },
-        { label: t("view.columns.note"), checked: L.columns.find((c) => c.id === "note")?.visible, action: () => setLayout({ columns: L.columns.map((c) => (c.id === "note" ? { ...c, visible: !c.visible } : c)) }) },
+        }, { checked: L.columns.some((c) => c.id === "clientTotal" && c.visible) }),
+        mi("view.columns.note", () => setLayout({ columns: L.columns.map((c) => (c.id === "note" ? { ...c, visible: !c.visible } : c)) }), { checked: L.columns.find((c) => c.id === "note")?.visible }),
         "sep",
-        { label: t("view.expandAll"), action: () => setCollapsed(new Set()), disabled: !has },
-        { label: t("view.collapseAll"), action: () => setCollapsed(new Set(allGroupIds())), disabled: !has },
+        mi("view.expandAll", () => setCollapsed(new Set()), off([!has, why.doc])),
+        mi("view.collapseAll", () => setCollapsed(new Set(allGroupIds())), off([!has, why.doc])),
         "sep",
-        { label: t("view.preset.calc"), checked: prefs.activeView === "calc", action: () => applyView("calc", builtinViews.calc) },
-        { label: t("view.preset.compact"), checked: prefs.activeView === "compact", action: () => applyView("compact", builtinViews.compact) },
-        ...Object.entries(prefs.views).map(([name, l]) => ({ label: name, checked: prefs.activeView === name, action: () => applyView(name, l) })),
-        { label: t("view.saveAs"), action: saveViewAs },
-        { label: t("view.deleteView"), action: deleteView, disabled: !prefs.activeView || !prefs.views[prefs.activeView] },
+        mi("view.preset.calc", () => applyView("calc", builtinViews.calc), { checked: prefs.activeView === "calc" }),
+        mi("view.preset.compact", () => applyView("compact", builtinViews.compact), { checked: prefs.activeView === "compact" }),
+        ...Object.entries(prefs.views).map(([name, l]) => mi("view.custom", () => applyView(name, l), { label: name, checked: prefs.activeView === name })),
+        mi("view.saveAs", saveViewAs),
+        mi("view.deleteView", deleteView, off([!prefs.activeView || !prefs.views[prefs.activeView], why.view])),
         "sep",
-        { label: t("view.reset"), action: () => setPrefs({ ...prefs, layout: defaultLayout(), activeView: null }) },
+        mi("view.reset", () => setPrefs({ ...prefs, layout: defaultLayout(), activeView: null })),
       ],
     },
     {
-      label: t("menu.extras"),
+      label: t("menu.extras"), title: t("tip.menu.extras"),
       items: [
-        { label: t("extras.check"), action: () => setDialog("check"), disabled: !has },
-        { label: t("extras.convert"), action: () => setDialog("convert"), disabled: !has || !can(P, "convertCurrency") || doc.readOnly },
-        { label: t("extras.applyClientPrices"), action: applyClientPrices, disabled: !has || !canPrices },
+        mi("extras.check", () => setDialog("check"), off([!has, why.doc])),
+        mi("extras.convert", () => setDialog("convert"), off([!has, why.doc], [!can(P, "convertCurrency") || doc.readOnly, why.edit])),
+        mi("extras.applyClientPrices", applyClientPrices, off([!has, why.doc], [!canPrices, why.edit])),
         "sep",
-        { label: t("extras.settings"), action: () => setDialog("settings") },
+        mi("extras.settings", () => setDialog("settings")),
       ],
     },
-    { label: t("menu.help"), items: [{ label: t("help.about"), action: () => setDialog("about") }] },
+    { label: t("menu.help"), title: t("tip.menu.help"), items: [mi("help.about", () => setDialog("about"))] },
   ];
 
-  const mainTabs = [
-    { id: "lv", label: t("tab.lv"), module: 1 },
-    { id: "bids", label: t("tab.bids"), module: 2 },
-    { id: "comparison", label: t("tab.comparison"), module: 2 },
-    { id: "contract", label: t("tab.contract"), module: 4 },
-    { id: "billing", label: t("tab.billing"), module: 4 },
-    { id: "project", label: t("tab.project"), module: 6 },
+  /** Toolbar button props: tooltip with the reason when grey. */
+  const tb = (key: string, ...pairs: [boolean, string][]) => { const o = off(...pairs); return { title: tip(key, o), disabled: o.disabled }; };
+
+  // Modules 4 and 6 (Auftrag, Abrechnung, Projekt) are hidden until they exist.
+  const mainTabs: { id: Module; label: string }[] = [
+    { id: "lv", label: t("tab.lv") },
+    { id: "bids", label: t("tab.bids") },
+    { id: "comparison", label: t("tab.comparison") },
   ];
+  const selNodes = lv && selectedNode ? sel.ids.map((id) => findNode(lv, id)).filter((n): n is LvNode => !!n && n.type === selectedNode.type) : [];
+  if (selectedNode && !selNodes.some((n) => n.id === selectedNode.id)) selNodes.unshift(selectedNode);
+  else if (selectedNode) selNodes.sort((x, y) => (x.id === selectedNode.id ? -1 : y.id === selectedNode.id ? 1 : 0));
+  const recentSorted = [...prefs.recent].sort((x, y) => Number(!!y.pinned) - Number(!!x.pinned));
+  const fmtDate = (iso: string) => { try { return new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }); } catch { return iso; } };
 
   const disp = lv?.settings.displayCurrency;
   const cur = lv?.settings.currency;
@@ -828,18 +880,18 @@ export default function App() {
       <div className={`app profile-${P} density-${L.density}`}>
         <header className="menubar">
           <div className="brand">wonga</div>
-          {menus.map((m) => <Menu key={m.label} label={m.label} items={m.items} />)}
+          {menus.map((m) => <Menu key={m.label} label={m.label} title={m.title} items={m.items} />)}
           <div className="spacer" />
           {P === "bidder" && <span className="pill bidder">{t("app.bidderMode")}</span>}
           {doc.readOnly && <span className="pill warn">{doc.lockedBy ? t("app.lockedBy", { who: doc.lockedBy }) : t("app.readOnly")}</span>}
-          <select className="lang" value={prefs.lang} onChange={(e) => setPrefs({ ...prefs, lang: e.target.value as Prefs["lang"] })}>
+          <select className="lang" title={t("tip.lang")} value={prefs.lang} onChange={(e) => setPrefs({ ...prefs, lang: e.target.value as Prefs["lang"] })}>
             <option value="de">DE</option><option value="en">EN</option><option value="ko">KO</option>
           </select>
         </header>
 
         <nav className="maintabs">
           {mainTabs.map((m) => (
-            <button key={m.id} className={m.id === "lv" ? "on" : ""} disabled={m.module > 1} title={m.module > 1 ? t("tab.comingModule", { n: m.module }) : undefined}>
+            <button key={m.id} className={m.id === module ? "on" : ""} title={t(`tip.tab.${m.id}`) + (m.id !== "lv" && !lv ? ` ${why.doc}` : "")} disabled={m.id !== "lv" && !lv} onClick={() => setModule(m.id)}>
               {m.label}
             </button>
           ))}
@@ -851,33 +903,57 @@ export default function App() {
               <h1>wonga</h1>
               <p>{t("dlg.aboutText", { v: version })}</p>
               <div className="empty-actions">
-                <button className="primary" onClick={fileNew} disabled={!can(P, "editStructure")}>{t("file.new")}</button>
-                <button onClick={fileOpen}>{t("file.open")}</button>
-                <button onClick={fileSample}>{t("file.sample")}</button>
-                <button onClick={importExcel} disabled={!can(P, "excelImport")}>{t("file.importExcel")}</button>
-                <button onClick={() => setDialog("offer")} disabled={!can(P, "editStructure")}>{t("file.importOffer")}</button>
+                {([
+                  ["file.new", fileNew, !can(P, "editStructure"), "primary"],
+                  ["file.open", fileOpen, false, ""],
+                  ["file.importExcel", importExcel, !can(P, "excelImport"), ""],
+                  ["file.importOffer", () => setDialog("offer"), !can(P, "editStructure"), ""],
+                ] as [string, () => void, boolean, string][]).map(([key, act, dis, cls]) => (
+                  <div className="start-action" key={key}>
+                    <button className={cls} onClick={act} disabled={dis} title={tip(key, { disabled: dis, reason: why.edit })}>{t(key)}</button>
+                    <small>{t(`start.${key}`)}</small>
+                  </div>
+                ))}
+              </div>
+              <div className="recent">
+                <h3>{t("recent.title")}</h3>
+                {!recentSorted.length && <p className="hint">{t("recent.empty")}</p>}
+                {recentSorted.map((r) => (
+                  <div className={`recent-row ${isTauri ? "" : "browser"}`} key={r.path}>
+                    <button className="recent-open" onClick={() => openRecent(r)} title={isTauri ? t("tip.recent.open", { path: r.path }) : t("recent.browserHint")}>
+                      <span className="recent-kind">{r.kind === "project" ? t("recent.project") : t("recent.lv")}</span>
+                      <b>{r.name}</b>
+                      <small className="recent-path">{r.path}</small>
+                      <small className="recent-date">{fmtDate(r.date)}</small>
+                    </button>
+                    <button className={`icon-btn ${r.pinned ? "on" : ""}`} title={r.pinned ? t("tip.recent.unpin") : t("tip.recent.pin")}
+                      onClick={() => setRecent(prefs.recent.map((x) => (x.path === r.path ? { ...x, pinned: !x.pinned } : x)))}>{r.pinned ? "★" : "☆"}</button>
+                    <button className="icon-btn" title={t("tip.recent.remove")} onClick={() => setRecent(prefs.recent.filter((x) => x.path !== r.path))}>✕</button>
+                  </div>
+                ))}
+                {!isTauri && recentSorted.length > 0 && <p className="hint">{t("recent.browserHint")}</p>}
               </div>
               {!isTauri && <p className="hint">{t("app.browserMode")}</p>}
             </div>
           </div>
         ) : (
           <div className="workspace">
-            {L.toolbar && <aside className="toolbar">
-              <button title={t("tool.newGroup")} disabled={!canStruct} onClick={() => newGroup(false)}><Icon name="group" /></button>
-              <button title={t("tool.newSubGroup")} disabled={!canStruct} onClick={() => newGroup(true)}><Icon name="subgroup" /></button>
-              <button title={t("tool.newPosition")} disabled={!canStruct} onClick={newPosition}><Icon name="plus" /></button>
+            {L.toolbar && module === "lv" && <aside className="toolbar">
+              <button {...tb("tool.newGroup", noStruct())} onClick={() => newGroup(false)}><Icon name="group" /></button>
+              <button {...tb("tool.newSubGroup", noStruct())} onClick={() => newGroup(true)}><Icon name="subgroup" /></button>
+              <button {...tb("tool.newPosition", noStruct())} onClick={newPosition}><Icon name="plus" /></button>
               <hr />
-              <button title={formatSupports("newTexts") ? t("tool.newHint") : t("fmt.unsupported")} disabled={!canStruct || !formatSupports("newTexts")} onClick={() => newText("hint")}><Icon name="info" /></button>
-              <button title={formatSupports("newTexts") ? t("tool.newExecution") : t("fmt.unsupported")} disabled={!canStruct || !formatSupports("newTexts")} onClick={() => newText("execution")}><Icon name="exec" /></button>
-              <button title={formatSupports("newTexts") ? t("tool.newPreamble") : t("fmt.unsupported")} disabled={!canStruct || !formatSupports("newTexts")} onClick={() => newText("preamble")}><Icon name="para" /></button>
+              <button {...tb("tool.newHint", [!formatSupports("newTexts"), why.fmt], noStruct())} onClick={() => newText("hint")}><Icon name="info" /></button>
+              <button {...tb("tool.newExecution", [!formatSupports("newTexts"), why.fmt], noStruct())} onClick={() => newText("execution")}><Icon name="exec" /></button>
+              <button {...tb("tool.newPreamble", [!formatSupports("newTexts"), why.fmt], noStruct())} onClick={() => newText("preamble")}><Icon name="para" /></button>
               <hr />
-              <button title={t("edit.undo")} disabled={!docApi.canUndo} onClick={docApi.undo}><Icon name="undo" /></button>
-              <button title={t("edit.redo")} disabled={!docApi.canRedo} onClick={docApi.redo}><Icon name="redo" /></button>
-              <button title={t("edit.delete")} disabled={!sel.ids.length || !canStruct} onClick={() => deleteSelected()}><Icon name="trash" /></button>
+              <button {...tb("edit.undo", [!docApi.canUndo, why.undo])} onClick={docApi.undo}><Icon name="undo" /></button>
+              <button {...tb("edit.redo", [!docApi.canRedo, why.redo])} onClick={docApi.redo}><Icon name="redo" /></button>
+              <button {...tb("edit.delete", [!sel.ids.length, why.sel], noStruct())} onClick={() => deleteSelected()}><Icon name="trash" /></button>
               <hr />
-              <button title={t("edit.renumber")} disabled={!canStruct} onClick={() => doRenumber(false)}><Icon name="renumber" /></button>
-              <button title={t("edit.bulk")} disabled={!canStruct} onClick={() => setDialog("bulk")}><Icon name="gear" /></button>
-              <button title={t("extras.check")} onClick={() => setDialog("check")}><Icon name="check" /></button>
+              <button {...tb("edit.renumber", noStruct())} onClick={() => doRenumber(false)}><Icon name="renumber" /></button>
+              <button {...tb("edit.bulk", noStruct())} onClick={() => setDialog("bulk")}><Icon name="gear" /></button>
+              <button {...tb("extras.check")} onClick={() => setDialog("check")}><Icon name="check" /></button>
             </aside>}
 
             {proj && L.project && (
@@ -889,7 +965,7 @@ export default function App() {
                 </div>
                 {proj.project.lvs.map((r) => (
                   <button key={r.fileName} className={r.fileName.toLowerCase() === doc.name.toLowerCase() ? "on" : ""}
-                    onClick={() => openProjectLv(r.fileName)} title={r.fileName}>
+                    onClick={() => openProjectLv(r.fileName)} title={t("tip.project.lv", { file: r.fileName })}>
                     <span>{r.title || r.fileName}</span>
                     <small>{formatNumber(D(r.net || 0), 2, locale)} {proj.project.currencySymbol}</small>
                   </button>
@@ -901,7 +977,9 @@ export default function App() {
               </nav>
             )}
             {proj && L.project && <Splitter dir="x" title={t("view.dragResize")} onDrag={(d) => dragTo("projectWidth", d, 1)} onEnd={endDrag} />}
-            <div className={`main-area dock-${L.propsDock}`}>
+            {module === "bids" && <PriceCheckView lv={lv} onJump={(id) => { setModule("lv"); jumpTo(id); }} />}
+            {module === "comparison" && <PriceComparisonView lv={lv} readOnly={doc.readOnly || !canPrices} update={mutate} onError={fail} onInfo={info} />}
+            <div className={`main-area dock-${L.propsDock}`} style={module !== "lv" ? { display: "none" } : undefined}>
             <main className="center">
               {totals && (
                 <LvTable
@@ -937,6 +1015,7 @@ export default function App() {
                   lv={lv}
                   totals={totals}
                   node={selectedNode as never}
+                  nodes={selNodes}
                   readOnly={doc.readOnly}
                   canEditStructure={canStruct}
                   canEditPrices={canPrices}
@@ -1022,7 +1101,7 @@ export default function App() {
         {dialog === "settings" && <SettingsDialog prefs={prefs} onClose={() => setDialog(null)} onChange={setPrefs} />}
         {dialog === "budget" && lv && (
           <BudgetDialog project={proj?.project ?? null} onClose={() => setDialog(null)} onExport={exportBudget}
-            initial={initialBudgetForm(proj?.project ?? null, lv.settings.currency.code, { client: lv.meta.client, creator: lv.meta.author, vat: lv.settings.vatRate })} />
+            initial={initialBudgetForm(proj?.project ?? null, lv.settings.currency.code, { client: lv.meta.client, creator: lv.meta.author, vat: lv.settings.vatRate, footer: prefs.company.footer })} />
         )}
         {dialog === "offer" && (
           <OfferImportDialog lv={doc.readOnly ? null : lv} project={proj?.project ?? null} onClose={() => setDialog(null)} onImport={importOffer} onError={fail} />

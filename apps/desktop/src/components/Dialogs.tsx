@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { checkLv, CURRENCY_PRESETS, D, parseDecimalInput, type Currency, type Id, type Lv, type PartialField } from "@ava/core";
 import { LANGUAGES, useI18n, type Lang } from "../i18n";
-import { formatSupports, type Prefs } from "../prefs";
+import { defaultCompany, formatSupports, type Prefs } from "../prefs";
 
 export function Modal({ title, onClose, children, footer, className }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; className?: string }) {
   const { t } = useI18n();
@@ -10,10 +10,10 @@ export function Modal({ title, onClose, children, footer, className }: { title: 
       <div className={`modal ${className ?? ""}`} role="dialog" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="modal-head">
           <span>{title}</span>
-          <button onClick={onClose} aria-label={t("dlg.close")}>✕</button>
+          <button onClick={onClose} aria-label={t("dlg.close")} title={t("tip.dlg.close")}>✕</button>
         </div>
         <div className="modal-body">{children}</div>
-        <div className="modal-foot">{footer ?? <button onClick={onClose}>{t("dlg.close")}</button>}</div>
+        <div className="modal-foot">{footer ?? <button onClick={onClose} title={t("tip.dlg.close")}>{t("dlg.close")}</button>}</div>
       </div>
     </div>
   );
@@ -32,7 +32,7 @@ export function CheckDialog({ lv, onClose, onJump }: { lv: Lv; onClose: () => vo
             <summary>{t(`sev.${g.sev}`)} ({g.items.length})</summary>
             <ul>
               {g.items.map((i, k) => (
-                <li key={k} onDoubleClick={() => i.nodeId && onJump(i.nodeId)} title="Doppelklick springt zur Position">
+                <li key={k} onDoubleClick={() => i.nodeId && onJump(i.nodeId)} title={t("tip.check.jump")}>
                   <code>{i.oz ?? ""}</code> {t(i.code)}
                 </li>
               ))}
@@ -64,8 +64,8 @@ export function ConvertDialog({ lv, onClose, onConvert }: { lv: Lv; onClose: () 
       onClose={onClose}
       footer={
         <>
-          <button onClick={onClose}>{t("dlg.cancel")}</button>
-          <button className="primary" disabled={!valid} onClick={() => onConvert(target, parsed!)}>{t("dlg.apply")}</button>
+          <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+          <button className="primary" disabled={!valid} title={valid ? t("tip.convert.apply") : t("why.rate")} onClick={() => onConvert(target, parsed!)}>{t("dlg.apply")}</button>
         </>
       }
     >
@@ -108,7 +108,6 @@ export interface BulkInput {
   quantity?: string;
   unitPrice?: string;
   unit?: string;
-  costGroup?: string;
   unitPriceSurchargePercent?: string;
   priceShares?: boolean;
   clearNotes?: boolean;
@@ -130,8 +129,8 @@ export function BulkDialog({ hasSelection, onClose, onApply }: { hasSelection: b
       onClose={onClose}
       footer={
         <>
-          <button onClick={onClose}>{t("dlg.cancel")}</button>
-          <button className="primary" onClick={() => onApply(b)}>{t("dlg.apply")}</button>
+          <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+          <button className="primary" title={t("tip.bulk.apply")} onClick={() => onApply(b)}>{t("dlg.apply")}</button>
         </>
       }
     >
@@ -151,10 +150,6 @@ export function BulkDialog({ hasSelection, onClose, onApply }: { hasSelection: b
       <div className="row3">
         {num("unitPriceSurchargePercent", t("dlg.bulkEpPercent"))}
         <label className="field">
-          <span>{t("f.costGroup")}</span>
-          <input placeholder={t("dlg.unchanged")} value={b.costGroup ?? ""} onChange={(e) => setB({ ...b, costGroup: e.target.value || undefined })} />
-        </label>
-        <label className="field">
           <span>{t("dlg.bulkShares")}</span>
           <select disabled={!formatSupports("priceShares")} title={formatSupports("priceShares") ? undefined : t("fmt.unsupported")} value={b.priceShares === undefined ? "" : b.priceShares ? "set" : "rm"} onChange={(e) => setB({ ...b, priceShares: e.target.value === "" ? undefined : e.target.value === "set" })}>
             <option value="">{t("dlg.unchanged")}</option>
@@ -173,7 +168,7 @@ export function ExcelExportDialog({ onClose, onExport }: { onClose: () => void; 
   const { t } = useI18n();
   const [o, setO] = useState({ format: "xlsx" as "xlsx" | "xls" | "csv", includeLongText: true, includeFormulas: false });
   return (
-    <Modal title={t("dlg.excelTitle")} onClose={onClose} footer={<><button onClick={onClose}>{t("dlg.cancel")}</button><button className="primary" onClick={() => onExport(o)}>{t("dlg.ok")}</button></>}>
+    <Modal title={t("dlg.excelTitle")} onClose={onClose} footer={<><button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button><button className="primary" title={t("tip.excel.export")} onClick={() => onExport(o)}>{t("dlg.ok")}</button></>}>
       <label className="field">
         <span>{t("dlg.excelFormat")}</span>
         <select value={o.format} onChange={(e) => setO({ ...o, format: e.target.value as "xlsx" })}>
@@ -188,14 +183,14 @@ export function ExcelExportDialog({ onClose, onExport }: { onClose: () => void; 
   );
 }
 
-const PARTIAL: PartialField[] = ["quantity", "unitPrice", "unit", "shortText", "longText", "costGroup", "discount"];
-const PARTIAL_LABEL: Record<PartialField, string> = { quantity: "col.quantity", unitPrice: "col.unitPrice", unit: "col.unit", shortText: "f.shortText", longText: "f.longText", costGroup: "f.costGroup", discount: "sum.discount" };
+const PARTIAL = ["quantity", "unitPrice", "unit", "shortText", "longText", "discount"] as PartialField[];
+const PARTIAL_LABEL: Record<string, string> = { quantity: "col.quantity", unitPrice: "col.unitPrice", unit: "col.unit", shortText: "f.shortText", longText: "f.longText", discount: "sum.discount" };
 
 export function PartialImportDialog({ onClose, onPick }: { onClose: () => void; onPick: (fields: PartialField[]) => void }) {
   const { t } = useI18n();
   const [f, setF] = useState<PartialField[]>(["quantity"]);
   return (
-    <Modal title={t("dlg.partialTitle")} onClose={onClose} footer={<><button onClick={onClose}>{t("dlg.cancel")}</button><button className="primary" disabled={!f.length} onClick={() => onPick(f)}>{t("dlg.ok")}</button></>}>
+    <Modal title={t("dlg.partialTitle")} onClose={onClose} footer={<><button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button><button className="primary" disabled={!f.length} title={f.length ? t("tip.partial.pick") : t("why.pickField")} onClick={() => onPick(f)}>{t("dlg.ok")}</button></>}>
       <p className="hint">{t("dlg.partialHint")}</p>
       {PARTIAL.map((k) => (
         <label className="check" key={k} title={k === "discount" && !formatSupports("discount") ? t("fmt.unsupported") : undefined}>
@@ -208,23 +203,43 @@ export function PartialImportDialog({ onClose, onPick }: { onClose: () => void; 
 
 export function SettingsDialog({ prefs, onClose, onChange }: { prefs: Prefs; onClose: () => void; onChange: (p: Prefs) => void }) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<"general" | "company">("general");
+  const c = prefs.company;
   return (
-    <Modal title={t("dlg.settingsTitle")} onClose={onClose}>
-      <label className="field">
-        <span>{t("dlg.uiLanguage")}</span>
-        <select value={prefs.lang} onChange={(e) => onChange({ ...prefs, lang: e.target.value as Lang })}>
-          {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
-        </select>
-      </label>
-      <label className="field">
-        <span>{t("dlg.profile")}</span>
-        <select value={prefs.profile} onChange={(e) => onChange({ ...prefs, profile: e.target.value as Prefs["profile"] })}>
-          <option value="planner">{t("dlg.profilePlanner")}</option>
-          <option value="bidder">{t("dlg.profileBidder")}</option>
-        </select>
-      </label>
-      <label className="check"><input type="checkbox" checked={prefs.enterMovesDown} onChange={(e) => onChange({ ...prefs, enterMovesDown: e.target.checked })} /> {t("dlg.enterMovesDown")}</label>
-      <label className="check"><input type="checkbox" checked={prefs.stripPasteFormatting} onChange={(e) => onChange({ ...prefs, stripPasteFormatting: e.target.checked })} /> {t("dlg.stripPaste")}</label>
+    <Modal title={t("dlg.settingsTitle")} onClose={onClose} className="mid">
+      <div className="seg dlg-tabs" role="tablist">
+        <button className={tab === "general" ? "on" : ""} title={t("tip.settings.general")} onClick={() => setTab("general")}>{t("props.general")}</button>
+        <button className={tab === "company" ? "on" : ""} title={t("tip.settings.company")} onClick={() => setTab("company")}>{t("settings.company")}</button>
+      </div>
+      {tab === "general" ? (
+        <>
+          <label className="field">
+            <span>{t("dlg.uiLanguage")}</span>
+            <select value={prefs.lang} title={t("tip.lang")} onChange={(e) => onChange({ ...prefs, lang: e.target.value as Lang })}>
+              {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>{t("dlg.profile")}</span>
+            <select value={prefs.profile} title={t("tip.settings.profile")} onChange={(e) => onChange({ ...prefs, profile: e.target.value as Prefs["profile"] })}>
+              <option value="planner">{t("dlg.profilePlanner")}</option>
+              <option value="bidder">{t("dlg.profileBidder")}</option>
+            </select>
+          </label>
+          <label className="check" title={t("tip.settings.enter")}><input type="checkbox" checked={prefs.enterMovesDown} onChange={(e) => onChange({ ...prefs, enterMovesDown: e.target.checked })} /> {t("dlg.enterMovesDown")}</label>
+          <label className="check" title={t("tip.settings.strip")}><input type="checkbox" checked={prefs.stripPasteFormatting} onChange={(e) => onChange({ ...prefs, stripPasteFormatting: e.target.checked })} /> {t("dlg.stripPaste")}</label>
+        </>
+      ) : (
+        <>
+          <p className="hint">{t("settings.companyHint")}</p>
+          <label className="field wide">
+            <span>{t("settings.footer")}</span>
+            <textarea rows={5} value={c.footer} title={t("tip.settings.footer")} onChange={(e) => onChange({ ...prefs, company: { ...c, footer: e.target.value } })} />
+          </label>
+          <label className="check" title={t("tip.settings.logo")}><input type="checkbox" checked={c.showLogo} onChange={(e) => onChange({ ...prefs, company: { ...c, showLogo: e.target.checked } })} /> {t("settings.showLogo")}</label>
+          <div><button title={t("tip.settings.restore")} onClick={() => onChange({ ...prefs, company: defaultCompany() })}>{t("settings.restore")}</button></div>
+        </>
+      )}
     </Modal>
   );
 }

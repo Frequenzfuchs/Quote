@@ -21,7 +21,7 @@ export interface BudgetForm {
 }
 
 /** Initial form from the project sidecar, the project and the current LV. */
-export function initialBudgetForm(project: Project | null, lvCurrency: string, fallback: { client: string; creator: string; vat: string }): BudgetForm {
+export function initialBudgetForm(project: Project | null, lvCurrency: string, fallback: { client: string; creator: string; vat: string; footer: string }): BudgetForm {
   const b = project?.wonga?.budget ?? {};
   const include: Record<string, boolean> = {};
   for (const r of project?.lvs ?? []) include[r.fileName] = project?.wonga?.lvs[r.fileName]?.include !== false;
@@ -37,7 +37,8 @@ export function initialBudgetForm(project: Project | null, lvCurrency: string, f
     vatRate: String(b.vatRate ?? (project?.vatRate || fallback.vat)),
     notIncluded: (b.notIncluded ?? []).join("\n"),
     includeGate: b.includeGate ?? true,
-    footer: b.footer ?? "",
+    // Company details from Extras > Einstellungen > Firmendaten unless the project stores its own text.
+    footer: b.footer || fallback.footer,
   };
 }
 
@@ -58,15 +59,15 @@ export function BudgetDialog({ project, initial, onClose, onExport }: {
   return (
     <Modal title={t("budget.title")} onClose={onClose} className="mid"
       footer={<>
-        <button onClick={onClose}>{t("dlg.cancel")}</button>
-        <button className="primary" disabled={!ok} onClick={() => onExport(f)}>{t("budget.export")}</button>
+        <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+        <button className="primary" disabled={!ok} title={ok ? t("tip.budget.export") : t(!anyLv ? "why.pickLv" : "why.badNumber")} onClick={() => onExport(f)}>{t("budget.export")}</button>
       </>}>
       <div className="form-grid">
         <div className="field wide span2">
           <span>{t("budget.layout")}</span>
           <div className="seg" role="radiogroup">
-            <button className={f.layout === "international" ? "on" : ""} onClick={() => set("layout", "international")}>{t("budget.layout.international")}</button>
-            <button className={f.layout === "local" ? "on" : ""} onClick={() => set("layout", "local")}>{t("budget.layout.local")}</button>
+            <button className={f.layout === "international" ? "on" : ""} title={t("budget.layout.internationalHint")} onClick={() => set("layout", "international")}>{t("budget.layout.international")}</button>
+            <button className={f.layout === "local" ? "on" : ""} title={t("budget.layout.localHint")} onClick={() => set("layout", "local")}>{t("budget.layout.local")}</button>
           </div>
           <small className="hint">{t(f.layout === "international" ? "budget.layout.internationalHint" : "budget.layout.localHint")}</small>
         </div>
@@ -128,7 +129,7 @@ export function BudgetDialog({ project, initial, onClose, onExport }: {
           <textarea rows={4} value={f.notIncluded} placeholder={t("budget.notIncludedHint")} onChange={(e) => set("notIncluded", e.target.value)} />
         </label>
         <label className="field wide span2"><span>{t("budget.footer")}</span>
-          <input value={f.footer} onChange={(e) => set("footer", e.target.value)} />
+          <textarea rows={4} value={f.footer} title={t("tip.budget.footer")} onChange={(e) => set("footer", e.target.value)} />
         </label>
       </div>
       <p className="hint">{t("budget.saveHint")}</p>

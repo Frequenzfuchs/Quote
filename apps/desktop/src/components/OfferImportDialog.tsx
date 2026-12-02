@@ -157,11 +157,11 @@ export function OfferImportDialog({ lv, project, onClose, onImport, onError }: {
     return (
       <Modal title={t("offer.title")} onClose={onClose} className="mid"
         footer={<>
-          <button onClick={onClose}>{t("dlg.cancel")}</button>
-          <button className="primary" disabled={!paste.trim() || busy} onClick={() => analyse(paste, "text")}>{t("offer.analyse")}</button>
+          <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+          <button className="primary" disabled={!paste.trim() || busy} title={paste.trim() ? t("tip.offer.analyse") : t("why.pasteText")} onClick={() => analyse(paste, "text")}>{t("offer.analyse")}</button>
         </>}>
         <p>
-          <button className="primary" disabled={busy} onClick={pick}>{busy ? t("offer.reading") : t("offer.pickFile")}</button>{" "}
+          <button className="primary" disabled={busy} title={t("tip.offer.pick")} onClick={pick}>{busy ? t("offer.reading") : t("offer.pickFile")}</button>{" "}
           <small className="hint">{t("offer.fileTypes")}</small>
         </p>
         <label className="field wide"><span>{t("offer.pasteLabel")}</span>
@@ -175,10 +175,10 @@ export function OfferImportDialog({ lv, project, onClose, onImport, onError }: {
   return (
     <Modal title={t("offer.reviewTitle", { file: file ?? t("offer.pasted") })} onClose={onClose} className="wide"
       footer={<>
-        <button onClick={() => setStage("source")}>{t("offer.back")}</button>
+        <button title={t("tip.offer.back")} onClick={() => setStage("source")}>{t("offer.back")}</button>
         <div className="spacer" />
-        <button onClick={onClose}>{t("dlg.cancel")}</button>
-        <button className="primary" disabled={!canImport} onClick={doImport}>{t("offer.import", { n: rows.filter((r) => r.on && !r.item.isHeading).length })}</button>
+        <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+        <button className="primary" disabled={!canImport} title={t("tip.offer.import")} onClick={doImport}>{t("offer.import", { n: rows.filter((r) => r.on && !r.item.isHeading).length })}</button>
       </>}>
       <div className="offer-split">
         <div className="offer-raw" ref={rawRef} aria-label={t("offer.rawText")}>

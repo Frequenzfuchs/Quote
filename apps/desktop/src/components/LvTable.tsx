@@ -145,7 +145,6 @@ export function LvTable(p: Props) {
         case "quantity": return formatNumber(n.quantity, s.quantityDecimals, locale);
         case "unit": return n.unit;
         case "unitPrice": return formatNumber(n.unitPrice, s.unitPriceDecimals, locale);
-        case "costGroup": return n.costGroup;
         case "note": return n.note;
         default: return "";
       }
@@ -315,9 +314,9 @@ export function LvTable(p: Props) {
       if (col === "shortText")
         return (
           <span className="group-title">
-            <button className={`twisty ${p.collapsed.has(n.id) ? "" : "open"}`} onClick={(e) => { e.stopPropagation(); p.onToggle(n.id); }}>▸</button>
+            <button className={`twisty ${p.collapsed.has(n.id) ? "" : "open"}`} title={t("tip.twisty")} onClick={(e) => { e.stopPropagation(); p.onToggle(n.id); }}>▸</button>
             {n.title || <i className="muted">{s.ozMask.levels[r.depth]?.name}</i>}
-            {n.bookmark && <span className="bookmark" title="Lesezeichen">●</span>}
+            {n.bookmark && <span className="bookmark" title={t("edit.bookmark")}>●</span>}
           </span>
         );
       if (col === "markup") return markupCell(n.id);
@@ -358,7 +357,6 @@ export function LvTable(p: Props) {
       case "total":
         if (pos.kind === "contingent") return <span className="muted">{t("cell.onlyUnitPrice")}</span>;
         return <span className={tt && !tt.summed ? "muted paren" : ""}>{money(tt?.net?.toString(), s.currency.decimals)}{tt && !tt.discount.isZero() && <span className="tri-green" />}</span>;
-      case "costGroup": return pos.costGroup;
       case "note": return <span className="note-cell">{pos.note}</span>;
       case "markup": return pos.kind === "surcharge" ? "" : markupCell(pos.id);
       case "clientUnitPrice": {
@@ -381,7 +379,7 @@ export function LvTable(p: Props) {
       <div className="lv-head" ref={headRef} onContextMenu={(e) => { e.preventDefault(); const c = (e.target as HTMLElement).closest("[data-col]")?.getAttribute("data-col") as Col | null; setMenu({ x: e.clientX, y: e.clientY, col: c ?? "oz" }); }}>
         {visible.map((c) => (
           <div key={c.id} data-col={c.id} className={`c c-${c.id} ${colOver === c.id ? "col-over" : ""}`} draggable
-            title={t("col.dragHint")}
+            title={`${t(`col.long.${c.id}`)}. ${t("col.dragHint")}`}
             onDragStart={(e) => { e.dataTransfer.setData("application/x-wonga-col", c.id); e.dataTransfer.effectAllowed = "move"; }}
             onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-wonga-col")) { e.preventDefault(); setColOver(c.id); } }}
             onDragLeave={() => setColOver(null)}
@@ -393,15 +391,15 @@ export function LvTable(p: Props) {
       </div>
       {menu && (
         <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
-          <button disabled={menu.col === "shortText" || visible.length <= 1} onClick={() => { setCol(menu.col, { visible: false }); setMenu(null); }}>{t("col.hide", { col: t(`col.${menu.col}`) })}</button>
+          <button title={t("tip.col.hide")} disabled={menu.col === "shortText" || visible.length <= 1} onClick={() => { setCol(menu.col, { visible: false }); setMenu(null); }}>{t("col.hide", { col: t(`col.${menu.col}`) })}</button>
           <hr />
           {p.columns.map((c) => (
-            <button key={c.id} disabled={c.id === "shortText"} onClick={() => setCol(c.id, { visible: !c.visible })}>
+            <button key={c.id} title={c.id === "shortText" ? t("tip.col.required") : t("tip.col.toggle")} disabled={c.id === "shortText"} onClick={() => setCol(c.id, { visible: !c.visible })}>
               <span className="mi-check">{c.visible ? "✓" : ""}</span>{t(`col.long.${c.id}`)}
             </button>
           ))}
           <hr />
-          <button onClick={() => { p.onColumnsChange(DEFAULT_COLUMNS.map((c) => ({ ...c }))); setMenu(null); }}>{t("col.reset")}</button>
+          <button title={t("tip.col.reset")} onClick={() => { p.onColumnsChange(DEFAULT_COLUMNS.map((c) => ({ ...c }))); setMenu(null); }}>{t("col.reset")}</button>
         </div>
       )}
       <div className="lv-body" tabIndex={0} ref={bodyRef} onKeyDown={onBodyKey} onScroll={(e) => { if (headRef.current) headRef.current.scrollLeft = e.currentTarget.scrollLeft; }}>
