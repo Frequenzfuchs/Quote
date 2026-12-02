@@ -46,6 +46,8 @@ export interface SidecarNodeEntry {
   oz?: string;
   type?: "group" | "position";
   markup?: Dec;
+  /** Fixed client unit price (position without purchase price). */
+  clientUnitPrice?: Dec;
   origin?: ImportOrigin;
   remark?: string;
 }
@@ -116,7 +118,7 @@ export type SidecarFile = LvSidecarFile | ProjectSidecarFile;
 /* ================================================================ read/write */
 
 export function emptyLvExtras(): LvExtras {
-  return { nodeMarkups: {}, origins: {}, offers: [], budget: {}, orphans: [], extra: {} };
+  return { nodeMarkups: {}, fixedClientPrices: {}, origins: {}, offers: [], budget: {}, orphans: [], extra: {} };
 }
 
 export function emptyProjectExtras(): ProjectExtras {
@@ -196,6 +198,7 @@ export function applySidecar(lv: Lv, sc: SidecarFile | null): Lv {
     }
     used.add(n.id);
     if (e.markup !== undefined && e.markup !== "") ex.nodeMarkups[n.id] = String(e.markup);
+    if (e.clientUnitPrice !== undefined && e.clientUnitPrice !== "" && n.type === "position") (ex.fixedClientPrices ??= {})[n.id] = String(e.clientUnitPrice);
     if (e.origin) ex.origins[n.id] = e.origin;
     if (e.remark) (ex.budget.remarks ??= {})[n.id] = e.remark;
   }
@@ -221,14 +224,16 @@ export function extractSidecar(lv: Lv): LvSidecarFile {
   walk(lv.nodes, (n) => {
     if (n.type === "text") return;
     const markup = ex.nodeMarkups[n.id];
+    const fixed = ex.fixedClientPrices?.[n.id];
     const origin = ex.origins[n.id];
     const remark = remarks?.[n.id];
-    if (markup === undefined && !origin && !remark) return;
+    if (markup === undefined && (fixed === undefined || fixed === "") && !origin && !remark) return;
     const e: SidecarNodeEntry = { type: n.type };
     const id = legacyId(n);
     if (id) e.id = id;
     if (n.oz) e.oz = n.oz;
     if (markup !== undefined && markup !== "") e.markup = markup;
+    if (fixed !== undefined && fixed !== "") e.clientUnitPrice = fixed;
     if (origin) e.origin = origin;
     if (remark) e.remark = remark;
     nodes.push(e);

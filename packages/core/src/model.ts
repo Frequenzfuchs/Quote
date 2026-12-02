@@ -259,6 +259,11 @@ export interface LvExtras {
   markup?: Dec;
   /** Markup overrides per group or position id. Nearest one wins. */
   nodeMarkups: Record<Id, Dec>;
+  /**
+   * Fixed client unit price per position, for positions without purchase price
+   * (EP Einkauf 0 or empty), where no markup can be computed. Wins over markups.
+   */
+  fixedClientPrices?: Record<Id, Dec>;
   priceBasis?: PriceBasis;
   origins: Record<Id, ImportOrigin>;
   offers: OfferRef[];

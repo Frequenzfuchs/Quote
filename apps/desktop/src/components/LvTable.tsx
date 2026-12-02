@@ -46,10 +46,12 @@ export function LvTable(p: Props) {
   const { lv, totals } = p;
   const s = lv.settings;
   const disp = s.displayCurrency;
-  const [editing, setEditingState] = useState<{ id: Id; col: Col; value: string } | null>(null);
+  /** orig: the shown value when editing started; unchanged text never overwrites a more precise stored value. */
+  type Editing = { id: Id; col: Col; value: string; orig?: string };
+  const [editing, setEditingState] = useState<Editing | null>(null);
   // Ref mirrors the editor so blur after Enter/Escape cannot commit twice.
-  const editRef = useRef<{ id: Id; col: Col; value: string } | null>(null);
-  const setEditing = (e: { id: Id; col: Col; value: string } | null) => {
+  const editRef = useRef<Editing | null>(null);
+  const setEditing = (e: Editing | null) => {
     editRef.current = e;
     setEditingState(e);
   };
@@ -124,7 +126,10 @@ export function LvTable(p: Props) {
   const editable = (n: LvNode | null, col: Col): boolean => {
     if (!n) return false;
     if (col === "markup") return p.canEditPrices && (n.type === "position" || n.type === "group");
-    if (col === "clientUnitPrice" || col === "clientTotal") return false;
+    if (col === "clientUnitPrice" || col === "clientTotal") {
+      if (n.type !== "position" || n.kind === "surcharge" || !p.canEditPrices || disp) return false;
+      return col === "clientUnitPrice" || !D(n.quantity || "0").isZero();
+    }
     if (n.type === "position") {
       if (col === "unitPrice") return p.canEditPrices && !disp && n.kind !== "surcharge";
       if (col === "total" || col === "oz") return col === "oz" && p.canEditStructure;
@@ -138,6 +143,8 @@ export function LvTable(p: Props) {
   const ownMarkup = (id: Id) => lv.quote?.nodeMarkups[id];
   const rawValue = (n: LvNode, col: Col): string => {
     if (col === "markup") { const m = ownMarkup(n.id); return m === undefined || m === "" ? "" : formatNumber(m, 2, locale); }
+    if (col === "clientUnitPrice") { const v = p.prices.positions.get(n.id)?.clientUnitPrice; return v ? formatNumber(v.toString(), s.unitPriceDecimals, locale) : ""; }
+    if (col === "clientTotal") { const v = p.prices.positions.get(n.id)?.clientTotal; return v ? formatNumber(v.toString(), s.currency.decimals, locale) : ""; }
     if (n.type === "position") {
       switch (col) {
         case "oz": return n.oz;
@@ -156,16 +163,19 @@ export function LvTable(p: Props) {
   const startEdit = (n: LvNode | null, col: Col, initial?: string) => {
     if (!n) return;
     if (!editable(n, col)) {
-      if (col === "unitPrice" && disp) p.onError(t("error.displayCurrency"));
+      if ((col === "unitPrice" || col === "clientUnitPrice" || col === "clientTotal") && disp) p.onError(t("error.displayCurrency"));
       return;
     }
-    setEditing({ id: n.id, col, value: initial ?? rawValue(n, col) });
+    const orig = rawValue(n, col);
+    setEditing({ id: n.id, col, value: initial ?? orig, orig });
   };
 
   const storedValue = (id: Id, col: Col): string | undefined => {
     const r = rows.find((x) => x.node?.id === id)?.node;
     if (!r) return undefined;
     if (col === "markup") return ownMarkup(id) ?? "";
+    if (col === "clientUnitPrice") return p.prices.positions.get(id)?.clientUnitPrice?.toString();
+    if (col === "clientTotal") return p.prices.positions.get(id)?.clientTotal?.toString();
     if (r.type === "position") {
       if (col === "quantity") return r.kind === "surcharge" ? r.surchargePercent : r.quantity;
       return (r as unknown as Record<string, string>)[col];
@@ -188,7 +198,10 @@ export function LvTable(p: Props) {
         return;
       }
       value = parsed;
-    } else if (editing.col === "quantity" || editing.col === "unitPrice") {
+    } else if ((editing.col === "clientUnitPrice" || editing.col === "clientTotal") && value.trim() === "") {
+      // Empty: the position inherits its markup again.
+      value = "";
+    } else if (editing.col === "quantity" || editing.col === "unitPrice" || editing.col === "clientUnitPrice" || editing.col === "clientTotal") {
       const parsed = parseDecimalInput(value);
       if (parsed === null) {
         p.onError(`"${value}"?`);
@@ -198,7 +211,12 @@ export function LvTable(p: Props) {
       value = parsed;
     }
     const old = storedValue(editing.id, editing.col);
-    const changed = editing.col === "markup" ? (old ?? "") !== value : editing.col === "quantity" || editing.col === "unitPrice" ? old === undefined || !D(old).eq(D(value)) : old !== value;
+    const clientCol = editing.col === "clientUnitPrice" || editing.col === "clientTotal";
+    const multiEdit = clientCol && p.selection.ids.length > 1 && p.selection.ids.includes(editing.id);
+    const untouched = editing.orig !== undefined && editing.value === editing.orig && (editing.col === "markup" || clientCol);
+    const changed = untouched ? false : editing.col === "markup" ? (old ?? "") !== value
+      : clientCol ? value === "" || multiEdit || old === undefined || !D(old).eq(D(value))
+      : editing.col === "quantity" || editing.col === "unitPrice" ? old === undefined || !D(old).eq(D(value)) : old !== value;
     if (changed) p.onEdit(editing.id, editing.col, value);
     const col = editing.col;
     setEditing(null);
@@ -362,7 +380,8 @@ export function LvTable(p: Props) {
       case "clientUnitPrice": {
         const cp = p.prices.positions.get(pos.id);
         if (pos.kind === "surcharge") return "";
-        if (!cp || cp.missing) return <span className="muted" title={t("calc.missing")}>?</span>;
+        if (!cp || cp.missing) return <span className="muted" title={`${t("calc.missing")} ${t("tip.cell.clientPrice")}`}>?</span>;
+        if (cp.fixed) return <span className="price-fixed" title={t("calc.fixedPrice")}>{money(cp.clientUnitPrice?.toString(), s.unitPriceDecimals)}</span>;
         return money(cp.clientUnitPrice?.toString(), s.unitPriceDecimals);
       }
       case "clientTotal": {

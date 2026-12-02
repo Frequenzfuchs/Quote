@@ -7,7 +7,7 @@ import {
   type Id, type Lv, type LvNode, type TextKind, type GroupNode, canInsert,
   walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
   emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
-  type ForeignCurrency, type ProjectExtras, missingProjectMaster,
+  type ForeignCurrency, type ProjectExtras, missingProjectMaster, resetClientPrice, setClientTotal, setClientUnitPrice,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
 import { can, formatSupports, isFirstRun, loadPrefs, savePrefs, touchRecent, type Prefs, type RecentFile } from "./prefs";
@@ -1234,6 +1234,26 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
   };
 
   const onEdit = (id: Id, field: string, value: string) => {
+    if (field === "clientUnitPrice" || field === "clientTotal") {
+      // Typed client price: each selected position gets its own markup (or a fixed price without purchase price).
+      const ids = sel.ids.length > 1 && sel.ids.includes(id) ? sel.ids : [id];
+      let fixed = 0;
+      let skipped = 0;
+      mutate((d) => {
+        const opts = { unitPriceDecimals: d.settings.unitPriceDecimals };
+        for (const x of ids) {
+          const n = findNode(d, x);
+          if (!n || n.type !== "position" || n.kind === "surcharge") { skipped++; continue; }
+          if (value === "") { resetClientPrice(d, x); continue; }
+          if (field === "clientTotal" && D(n.quantity || "0").isZero()) { skipped++; continue; }
+          const r = field === "clientUnitPrice" ? setClientUnitPrice(d, x, value, opts) : setClientTotal(d, x, value, opts);
+          if (r.mode === "fixed") fixed++;
+        }
+      });
+      log.info("calc", "Verkaufspreis manuell gesetzt", { field, positions: ids.length, fixed, skipped, reset: value === "" });
+      if (fixed) info(t("calc.fixedSet", { n: fixed }));
+      return;
+    }
     if (field === "markup") {
       mutate((d) => {
         d.quote ??= emptyLvExtras();

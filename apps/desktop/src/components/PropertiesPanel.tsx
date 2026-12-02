@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CURRENCY_PRESETS, D, formatMoney, formatNumber, maskToString, parseDecimalInput, positions, splitShares, sumShares,
-  emptyLvExtras, type ClientPrices, type Discount, type GroupNode, type Lv, type LvNode, type LvTotals, type PositionKind, type PositionNode, type TextNode,
+  emptyLvExtras, resetClientPrice, setClientTotal, setClientUnitPrice, type ClientPrices, type Discount, type GroupNode, type Lv, type LvNode, type LvTotals, type PositionKind, type PositionNode, type TextNode,
 } from "@ava/core";
 import { LANGUAGES, useI18n } from "../i18n";
 import { useLayout } from "../layout";
@@ -84,6 +84,8 @@ function Num({ value, onChange, disabled, decimals, placeholder, title }: { valu
     setV(shown);
   }
   const commit = () => {
+    // Unchanged text never overwrites a more precise stored value (e.g. a markup with 6 decimals).
+    if (v === shown) return;
     if (v.trim() === "") return value !== undefined && value !== "" && onChange(undefined);
     const p = parseDecimalInput(v);
     if (p === null) return setV(shown);
@@ -644,11 +646,33 @@ function PositionCalc({ lv, node, all, prices, disabled, update }: { lv: Lv; nod
   const mk = common(targets, (x) => lv.quote?.nodeMarkups[x.id]);
   const sum = (get: (c: NonNullable<ReturnType<typeof prices.positions.get>>) => { toString(): string } | null | undefined) =>
     all.reduce((a, x) => { const c = prices.positions.get(x.id); const v = c && !c.optional ? get(c) : null; return v ? a.plus(D(v.toString())) : a; }, D(0));
+  const priceOpts = { unitPriceDecimals: s.unitPriceDecimals };
+  const cep = common(targets, (x) => prices.positions.get(x.id)?.clientUnitPrice?.toString());
+  const hasOwn = targets.some((x) => (lv.quote?.nodeMarkups[x.id] ?? "") !== "" || (lv.quote?.fixedClientPrices?.[x.id] ?? "") !== "");
+  const qtyZero = D(node.quantity || "0").isZero();
+  const anyFixed = targets.some((x) => prices.positions.get(x.id)?.fixed);
   return (
     <>
       <Field label={t("calc.nodeMarkup")} title={t("calc.inheritHint")}>
         <Num value={mk.value} placeholder={mk.mixed ? t("multi.various") : undefined} decimals={2} disabled={disabled || targets.length === 0} onChange={(v) => update((d) => targets.forEach((x) => setNodeMarkup(d, x.id, v)))} />
       </Field>
+      <Field label={t("col.clientUnitPrice")} title={t("tip.calc.clientPrice")}>
+        <Num value={cep.value} placeholder={cep.mixed ? t("multi.various") : undefined} decimals={s.unitPriceDecimals} disabled={disabled || targets.length === 0}
+          title={disabled ? `${t("tip.calc.clientPrice")} ${t("why.noEdit")}` : t("tip.calc.clientPrice")}
+          onChange={(v) => update((d) => targets.forEach((x) => (v === undefined ? resetClientPrice(d, x.id) : setClientUnitPrice(d, x.id, v, priceOpts))))} />
+      </Field>
+      {!multi && (
+        <Field label={t("col.clientTotal")} title={t("tip.calc.clientTotal")}>
+          <Num value={cp?.clientTotal?.toString()} decimals={s.currency.decimals} disabled={disabled || qtyZero || targets.length === 0}
+            title={qtyZero ? `${t("tip.calc.clientTotal")} ${t("why.qtyZero")}` : disabled ? `${t("tip.calc.clientTotal")} ${t("why.noEdit")}` : t("tip.calc.clientTotal")}
+            onChange={(v) => update((d) => (v === undefined ? resetClientPrice(d, node.id) : void setClientTotal(d, node.id, v, priceOpts)))} />
+        </Field>
+      )}
+      <div className="field-actions">
+        <button disabled={disabled || !hasOwn} title={!hasOwn ? `${t("tip.calc.resetMarkup")} ${t("why.noOwnMarkup")}` : disabled ? `${t("tip.calc.resetMarkup")} ${t("why.noEdit")}` : t("tip.calc.resetMarkup")}
+          onClick={() => update((d) => targets.forEach((x) => resetClientPrice(d, x.id)))}>{t("calc.resetMarkup")}</button>
+      </div>
+      {anyFixed && <p className="hint">{t("calc.fixedHint")}</p>}
       {multi && (
         <div className="sums">
           <div className="sum-row"><span>{t("calc.purchaseNet")}</span><span>{money(sum((c) => c.purchaseTotal), s.currency.decimals)}</span></div>
