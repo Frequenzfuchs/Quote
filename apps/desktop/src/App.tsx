@@ -6,17 +6,22 @@ import {
   partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, splitShares, StructureError, suggestOz, walk,
   type Id, type Lv, type LvNode, type TextKind,
   walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
-  emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, sidecarName, writeSidecar,
+  emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
   type ForeignCurrency, type ProjectExtras,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
-import { can, formatSupports, loadPrefs, savePrefs, touchRecent, type Prefs, type RecentFile } from "./prefs";
+import { can, formatSupports, isFirstRun, loadPrefs, savePrefs, touchRecent, type Prefs, type RecentFile } from "./prefs";
 import { clamp, defaultLayout, LayoutContext, normalizeLayout, presetViews, type Layout, type LayoutApi } from "./layout";
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import {
   appInfo, baseName, type OpenedBytes, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes, logOpenDir, logExportBundle,
-  saveDocBytes, saveTextAt, writeBytesAs, readBytesAt, writeBytesAt, downloadFile,
+  saveDocBytes, saveTextAt, writeBytesAs, readBytesAt, writeBytesAt, downloadFile, dirCreate, fileExists, joinDir,
 } from "./platform";
+import {
+  addLvToProject, baseOfProjectPath, budgetFileName, createLvForProject, createProjectFromMaster, legacySidecarPaths, lvFileName, projectFileBase,
+  projectFileName, projectMaster, removeLvFromProject, renameProjectLv, sidecarPath as sidecarName, syncProjectMasterToLv, updateProjectMaster, type ProjectMaster,
+} from "./coreBridge";
+import { LanguageDialog, NameDialog, ProjectMasterDialog, ProjectWizard, targetDir, type WizardResult } from "./components/ProjectWizard";
 import { BudgetDialog, initialBudgetForm, type BudgetForm } from "./components/BudgetDialog";
 import { OfferImportDialog, type OfferImportResult } from "./components/OfferImportDialog";
 
@@ -32,7 +37,7 @@ import { BulkDialog, CheckDialog, ConvertDialog, ExcelExportDialog, Modal, Parti
 
 type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortcut?: string; checked?: boolean; title?: string } | "sep";
 type Module = "lv" | "bids" | "comparison";
-type DialogKind = null | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about" | "budget" | "offer";
+type DialogKind = null | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about" | "budget" | "offer" | "wizard" | "addLv" | "projectMaster";
 
 const DOC_FILTERS = [
   { name: "AVAPLAN", extensions: isTauri ? ["aslv", "asproj"] : ["aslv", "asproj", "zip"] },
@@ -46,11 +51,39 @@ interface ProjectState {
   files?: Map<string, Uint8Array>;
   /** Browser only: project sidecar changed, downloaded with the next save. */
   sidecarDirty?: boolean;
+  /** File name of the .asproj (also for zip and browser projects). */
+  fileName?: string;
+}
+
+/** Sidecar bytes from an in-memory file map: "_quote" first, then the old names. */
+function sidecarFromFiles(files: Map<string, Uint8Array>, name: string): Uint8Array | undefined {
+  for (const n of [sidecarName(name), ...legacySidecarPaths(name)]) {
+    const b = files.get(n.toLowerCase());
+    if (b) return b;
+  }
+  return undefined;
+}
+
+/** Sidecar bytes next to a file on disk: "_quote" first, then the old names (desktop only). */
+async function sidecarAt(path: string): Promise<Uint8Array | null> {
+  for (const n of [sidecarName(path), ...legacySidecarPaths(path)]) {
+    const b = await readBytesAt(n);
+    if (b) return b;
+  }
+  return null;
+}
+
+/** Decodes a data URL (logo in the prefs) to bytes. */
+function dataUrlBytes(url: string): Uint8Array {
+  const b = atob(url.slice(url.indexOf(",") + 1));
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
 }
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]/g, "_").trim();
 const XLS_FILTERS = [{ name: "Excel / CSV", extensions: ["xlsx", "xls", "csv"] }];
-const CLIP_TAG = "wonga-nodes";
+const CLIP_TAG = "quote-nodes";
 let clipFallback = "";
 
 function Menu({ label, items, title }: { label: string; items: MenuItem[]; title?: string }) {
@@ -101,6 +134,7 @@ function Splitter({ dir, onDrag, onEnd, title }: { dir: "x" | "y"; onDrag: (delt
 }
 
 export default function App() {
+  const [firstRun, setFirstRun] = useState(isFirstRun);
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const setPrefs = (p: Prefs) => { setPrefsState(p); savePrefs(p); };
   const L = prefs.layout;
@@ -168,7 +202,7 @@ export default function App() {
   });
 
   layoutApi.unsupportedTitle = t("fmt.unsupported");
-  const projectMarkup = proj?.project.wonga?.markup;
+  const projectMarkup = proj?.project.quote?.markup;
   const prices = useMemo(() => (lv ? computeClientPrices(lv, { defaultMarkup: projectMarkup, unitPriceDecimals: lv.settings.unitPriceDecimals }) : null), [lv, projectMarkup]);
   const P = prefs.profile;
   const canStruct = can(P, "editStructure") && !doc.readOnly;
@@ -201,7 +235,7 @@ export default function App() {
   const exportLogs = async () => {
     try {
       const d = new Date();
-      const n = await logExportBundle(`wonga-logs-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.zip`);
+      const n = await logExportBundle(`quote-logs-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.zip`);
       if (n !== null) info(t("log.exported", { n }));
     } catch (e) {
       fail(e, "app", { op: "log_export_bundle" });
@@ -247,11 +281,11 @@ export default function App() {
       if (proj.files) {
         const b = proj.files.get(fileName.toLowerCase());
         if (!b) return fail(new Error("project.missingLv"));
-        return await loadLvBytes(b, { path: null, name: fileName, readOnly: false, lockedBy: null }, proj.files.get(sidecarName(fileName).toLowerCase()));
+        return await loadLvBytes(b, { path: null, name: fileName, readOnly: false, lockedBy: null }, sidecarFromFiles(proj.files, fileName));
       }
       if (!proj.path) return;
       const r = await openBytesAt(joinPath(dirOf(proj.path), fileName));
-      await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, await readBytesAt(sidecarName(r.path)));
+      await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, await sidecarAt(r.path));
     } catch (e) {
       fail(e, "file", { op: "openProjectLv", lv: fileName });
     }
@@ -259,17 +293,17 @@ export default function App() {
 
   const openProject = async (project: Project, path: string | null, files?: Map<string, Uint8Array>, projFile?: string) => {
     if (proj?.path && proj.path !== path) await closeDoc(proj.path);
-    const sc = files && projFile ? files.get(sidecarName(projFile).toLowerCase()) : path ? await readBytesAt(sidecarName(path)) : null;
+    const sc = files && projFile ? sidecarFromFiles(files, projFile) : path ? await sidecarAt(path) : null;
     applyProjectSidecar(project, readSidecar(sc));
-    setProj({ project, path, files });
+    setProj({ project, path, files, fileName: path ? baseName(path) : projFile });
     const first = project.lvs[0]?.fileName;
     if (!first) return;
     if (files) {
       const b = files.get(first.toLowerCase());
-      if (b) await loadLvBytes(b, { path: null, name: first, readOnly: false, lockedBy: null }, files.get(sidecarName(first).toLowerCase()));
+      if (b) await loadLvBytes(b, { path: null, name: first, readOnly: false, lockedBy: null }, sidecarFromFiles(files, first));
     } else if (path) {
       const r = await openBytesAt(joinPath(dirOf(path), first));
-      await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, await readBytesAt(sidecarName(r.path)));
+      await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, await sidecarAt(r.path));
     }
   };
 
@@ -312,12 +346,12 @@ export default function App() {
         const lf = [...files.keys()].find((k) => k.endsWith(".aslv"));
         if (!lf) return fail(new Error("project.emptyZip"));
         setProj(null);
-        await loadLvBytes(files.get(lf)!, { path: null, name: lf, readOnly: false, lockedBy: null }, files.get(sidecarName(lf)));
+        await loadLvBytes(files.get(lf)!, { path: null, name: lf, readOnly: false, lockedBy: null }, sidecarFromFiles(files, lf));
         return addRecent(recentPath, r.name, "lv");
       }
       if (ext === "asproj" || isAsproj(r.bytes)) { await openProject(readAsproj(r.bytes), isTauri ? r.path : null); return addRecent(recentPath, r.name, "project"); }
       if (proj && !proj.project.lvs.some((x) => x.fileName.toLowerCase() === r.name.toLowerCase())) setProj(null);
-      await loadLvBytes(r.bytes, { path: isTauri ? r.path : null, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, isTauri ? await readBytesAt(sidecarName(r.path)) : null);
+      await loadLvBytes(r.bytes, { path: isTauri ? r.path : null, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, isTauri ? await sidecarAt(r.path) : null);
       addRecent(recentPath, r.name, "lv");
     }
   };
@@ -352,13 +386,13 @@ export default function App() {
     }
   };
 
-  /** Writes "<file>_wonga" next to the .aslv. An existing sidecar is emptied rather than left stale. */
+  /** Writes "<file>_quote" next to the .aslv. An existing sidecar is emptied rather than left stale. */
   const saveLvSidecar = async (path: string, name: string, l: Lv) => {
     const text = lvSidecarText(l);
     if (isTauri) {
       const sc = sidecarName(path);
       if (text) await writeBytesAt(sc, text);
-      else if (await readBytesAt(sc)) await writeBytesAt(sc, writeSidecar(extractSidecar(l)));
+      else if (await sidecarAt(path)) await writeBytesAt(sc, writeSidecar(extractSidecar(l)));
     } else if (text) {
       downloadFile(sidecarName(name), text, "application/json");
     }
@@ -371,9 +405,9 @@ export default function App() {
   /** Changes the project sidecar. Tauri writes it at once; the browser downloads it with the next save. */
   const updateProjectExtras = async (fn: (ex: ProjectExtras) => void): Promise<Project | null> => {
     if (!proj) return null;
-    const ex: ProjectExtras = structuredClone(proj.project.wonga ?? emptyProjectExtras());
+    const ex: ProjectExtras = structuredClone(proj.project.quote ?? emptyProjectExtras());
     fn(ex);
-    const project = { ...proj.project, wonga: ex };
+    const project = { ...proj.project, quote: ex };
     setProj({ ...proj, project, sidecarDirty: !isTauri });
     if (isTauri && proj.path) {
       try { await writeBytesAt(sidecarName(proj.path), writeSidecar(extractProjectSidecar(project))); } catch (e) { fail(e); }
@@ -393,6 +427,195 @@ export default function App() {
     if (proj?.path) await closeDoc(proj.path);
     docApi.close();
     setProj(null);
+  };
+
+  /* ---------- projects: wizard, add / rename / remove LV, master data ---------- */
+
+  const [renameLv, setRenameLv] = useState<{ fileName: string; title: string } | null>(null);
+
+  /** Creates the project and its LVs from the wizard, saves them and opens the first LV. */
+  const createFromWizard = async (r: WizardResult) => {
+    setDialog(null);
+    if (!(await confirmDiscard())) return;
+    try {
+      setPrefsState((cur) => { const next = { ...cur, creator: r.master.creator }; savePrefs(next); return next; });
+      const date = r.master.date;
+      const base = projectFileBase(r.master, date);
+      let project = createProjectFromMaster(r.master);
+      const lvs = r.lvNames.map((n) => {
+        const l = createLvForProject(project, n);
+        normalizeForAslv(l);
+        return { name: lvFileName(base, n), lv: l };
+      });
+      for (const x of lvs) project = addLvToProject(project, x.name, x.lv);
+      const pName = projectFileName(r.master, date);
+      const projText = writeAsproj(project);
+      if (isTauri && r.dir) {
+        const folder = targetDir(r.dir, r.subfolder, base)!;
+        await dirCreate(folder);
+        for (const x of lvs) {
+          const path = joinDir(folder, x.name);
+          await saveDocBytes(path, x.name, aslvCodec.write(x.lv) as Uint8Array, SAVE_FILTERS);
+          await closeDoc(path);
+        }
+        const pPath = joinDir(folder, pName);
+        await saveTextAt(pPath, projText);
+        await closeDoc(pPath);
+        await closeDoc(doc.path);
+        await openOpened(await openBytesAt(pPath));
+      } else {
+        const prefix = r.subfolder ? `${base}/` : "";
+        const enc = new TextEncoder();
+        const zipFiles: Record<string, Uint8Array> = { [prefix + pName]: enc.encode(projText) };
+        const map = new Map<string, Uint8Array>([[pName.toLowerCase(), enc.encode(projText)]]);
+        for (const x of lvs) {
+          const b = aslvCodec.write(x.lv) as Uint8Array;
+          zipFiles[prefix + x.name] = b;
+          map.set(x.name.toLowerCase(), b);
+        }
+        downloadFile(`${base}.zip`, zipSync(zipFiles), "application/zip");
+        await openProject(readAsproj(projText), null, map, pName);
+        addRecent(`${base}.zip`, `${base}.zip`, "project");
+      }
+      log.info("project", "Projekt angelegt", { file: pName, lvs: lvs.length, folder: r.dir ?? "zip" });
+      info(t("wiz.done", { n: lvs.length }));
+    } catch (e) {
+      fail(e, "project", { op: "createProject" });
+    }
+  };
+
+  /** Base for new LV file names: name of the project file without extension. */
+  const projectBase = () => (proj?.fileName ? baseOfProjectPath(proj.fileName) : proj ? projectFileBase(projectMaster(proj.project), new Date()) : "");
+
+  /** Saves the project file (desktop: with backup and lock check; browser: download). */
+  const writeProject = async (project: Project, files?: Map<string, Uint8Array>) => {
+    if (!proj) return;
+    const text = writeAsproj(project);
+    if (isTauri && proj.path) await saveTextAt(proj.path, text);
+    else {
+      files?.set((proj.fileName ?? "").toLowerCase(), new TextEncoder().encode(text));
+      downloadFile(proj.fileName || `${projectBase()}.asproj`, text, "application/xml");
+    }
+  };
+
+  const addLvToOpenProject = async (lvName: string) => {
+    setDialog(null);
+    if (!proj || !(await confirmDiscard())) return;
+    try {
+      const taken = new Set(proj.project.lvs.map((r) => r.fileName.toLowerCase()));
+      const base = projectBase();
+      let fileName = lvFileName(base, lvName);
+      for (let i = 2; taken.has(fileName.toLowerCase()) || (isTauri && proj.path && (await fileExists(joinPath(dirOf(proj.path), fileName)))); i++) fileName = lvFileName(base, `${lvName} ${i}`);
+      const next = createLvForProject(proj.project, lvName);
+      normalizeForAslv(next);
+      const project = addLvToProject(proj.project, fileName, next);
+      await closeDoc(doc.path);
+      if (isTauri && proj.path) {
+        const path = joinPath(dirOf(proj.path), fileName);
+        await saveDocBytes(path, fileName, aslvCodec.write(next) as Uint8Array, SAVE_FILTERS);
+        await writeProject(project);
+        setProj({ ...proj, project });
+        docApi.load(next, { path, name: fileName });
+        addRecent(path, fileName, "lv");
+      } else {
+        proj.files?.set(fileName.toLowerCase(), aslvCodec.write(next) as Uint8Array);
+        await writeProject(project, proj.files);
+        setProj({ ...proj, project });
+        docApi.load(next, { path: null, name: fileName, dirty: true });
+      }
+      setSel({ primary: "lv", ids: [] });
+      setCollapsed(new Set());
+      log.info("project", "LV zum Projekt hinzugefügt", { file: fileName, project: proj.fileName });
+      info(t("project.lvAdded", { file: fileName }));
+    } catch (e) {
+      fail(e, "project", { op: "addLv", lv: lvName });
+    }
+  };
+
+  /** Reads an LV of the project, changes it and writes it back (not the open one). Returns the changed LV. */
+  const changeProjectLvFile = async (fileName: string, fn: (l: Lv) => void): Promise<Lv | null> => {
+    if (!proj) return null;
+    if (lv && fileName.toLowerCase() === doc.name.toLowerCase()) {
+      let out: Lv | null = null;
+      mutate((d) => { fn(d); out = d; });
+      return out;
+    }
+    if (proj.files) {
+      const b = proj.files.get(fileName.toLowerCase());
+      if (!b) return null;
+      const l = readLv(b);
+      fn(l);
+      proj.files.set(fileName.toLowerCase(), aslvCodec.write(l) as Uint8Array);
+      return l;
+    }
+    if (!proj.path) return null;
+    const path = joinPath(dirOf(proj.path), fileName);
+    const b = await readBytesAt(path);
+    if (!b) return null;
+    const l = readLv(b);
+    fn(l);
+    await saveDocBytes(path, fileName, aslvCodec.write(l) as Uint8Array, SAVE_FILTERS);
+    await closeDoc(path);
+    return l;
+  };
+
+  const renameProjectLvTo = async (fileName: string, title: string) => {
+    setRenameLv(null);
+    if (!proj) return;
+    try {
+      await changeProjectLvFile(fileName, (l) => { l.meta.lvName = title; });
+      const project = renameProjectLv(proj.project, fileName, title);
+      await writeProject(project, proj.files);
+      setProj({ ...proj, project });
+      log.info("project", "LV umbenannt", { file: fileName, title });
+    } catch (e) {
+      fail(e, "project", { op: "renameLv", lv: fileName });
+    }
+  };
+
+  const removeProjectLv = async (fileName: string) => {
+    if (!proj || !(await confirmDialog(t("project.removeConfirm", { file: fileName })))) return;
+    try {
+      const project = removeLvFromProject(proj.project, fileName);
+      await writeProject(project, proj.files);
+      setProj({ ...proj, project });
+      log.info("project", "LV aus Projekt entfernt", { file: fileName });
+      info(t("project.lvRemoved", { file: fileName }));
+    } catch (e) {
+      fail(e, "project", { op: "removeLv", lv: fileName });
+    }
+  };
+
+  const saveProjectMaster = async (m: ProjectMaster, syncLvs: boolean) => {
+    setDialog(null);
+    if (!proj) return;
+    try {
+      let project = updateProjectMaster(proj.project, m);
+      const failed: string[] = [];
+      if (syncLvs) {
+        for (const r of project.lvs) {
+          try {
+            const l = await changeProjectLvFile(r.fileName, (x) => void syncProjectMasterToLv(project, x));
+            if (l) project = addLvToProject(project, r.fileName, l); else failed.push(r.fileName);
+          } catch (e) {
+            failed.push(r.fileName);
+            log.error("project", "Stammdaten nicht übernommen", { file: r.fileName, ...errorInfo(e) });
+          }
+        }
+      }
+      await writeProject(project, proj.files);
+      setProj({ ...proj, project });
+      log.info("project", "Projekt-Stammdaten geändert", { file: proj.fileName, syncLvs, failed: failed.length });
+      info(failed.length ? t("pm.partly", { list: failed.join(", ") }) : t("pm.done"));
+    } catch (e) {
+      fail(e, "project", { op: "projectMaster" });
+    }
+  };
+
+  /** Master data for export file names: from the project, otherwise from the LV. */
+  const exportMaster = () => {
+    if (proj) return projectMaster(proj.project);
+    return { client: (lv?.meta.client ?? "").split(/\r?\n/)[0] || "Kunde", project: lv?.meta.projectName || lv?.meta.lvName || "Projekt" };
   };
 
   const reportNormalized = (keys: string[]) => {
@@ -434,7 +657,7 @@ export default function App() {
     if (!lv) return;
     try {
       const bytes = exportLvToExcel(lv, o);
-      if (await writeBytesAs(`${lv.meta.lvName || "LV"}.${o.format}`, bytes, [{ name: o.format.toUpperCase(), extensions: [o.format] }])) {
+      if (await writeBytesAs(budgetFileName(exportMaster(), new Date()).replace(/\.xlsx$/, `.${o.format}`), bytes, [{ name: o.format.toUpperCase(), extensions: [o.format] }])) {
         log.info("excel", "Excel exportiert", { format: o.format, positions: positionCount(lv), bytes: bytes.length });
       }
     } catch (e) {
@@ -450,7 +673,7 @@ export default function App() {
     mutate((d) => {
       const next = applyClientPricesToCostEstimate(d, { defaultMarkup: projectMarkup, unitPriceDecimals: d.settings.unitPriceDecimals });
       // The project default would apply again on top of the new prices: neutralise it for this LV.
-      if (projectMarkup && !D(projectMarkup).isZero() && next.wonga) next.wonga.markup = "0";
+      if (projectMarkup && !D(projectMarkup).isZero() && next.quote) next.quote.markup = "0";
       Object.assign(d, next);
     });
     info(t("calc.applied"));
@@ -462,12 +685,12 @@ export default function App() {
     if (lv && fileName.toLowerCase() === doc.name.toLowerCase()) return lv;
     if (proj.files) {
       const b = proj.files.get(fileName.toLowerCase());
-      return b ? applySidecar(readLv(b), readSidecar(proj.files.get(sidecarName(fileName).toLowerCase()))) : null;
+      return b ? applySidecar(readLv(b), readSidecar(sidecarFromFiles(proj.files, fileName))) : null;
     }
     if (!proj.path) return null;
     const path = joinPath(dirOf(proj.path), fileName);
     const b = await readBytesAt(path);
-    return b ? applySidecar(readLv(b), readSidecar(await readBytesAt(sidecarName(path)))) : null;
+    return b ? applySidecar(readLv(b), readSidecar(await sidecarAt(path))) : null;
   };
 
   const exportBudget = async (f: BudgetForm) => {
@@ -506,12 +729,11 @@ export default function App() {
         notIncluded,
         includeGate: f.includeGate,
         footer: f.footer || undefined,
-        defaultMarkup: project?.wonga?.markup,
-        // undefined = default Cheil logo from the core, null = no logo (Extras > Einstellungen > Firmendaten).
-        ...(prefs.company.showLogo ? {} : { logo: null }),
+        defaultMarkup: project?.quote?.markup,
+        // undefined = default Cheil logo from the core, own logo from the prefs, null = no logo (Extras > Einstellungen > Firmendaten).
+        ...(!prefs.company.showLogo ? { logo: null } : prefs.company.logo ? { logo: dataUrlBytes(prefs.company.logo) } : {}),
       });
-      const name = safeName(base.name || lv.meta.lvName || "Budget");
-      if (await writeBytesAs(`${name}_Budget_${f.layout === "local" ? "lokal" : "international"}.xlsx`, bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) {
+      if (await writeBytesAs(budgetFileName(proj ? projectMaster(base) : { client: f.client.split(/\r?\n/)[0] || "Kunde", project: base.name || lv.meta.lvName || "Projekt" }, new Date()), bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) {
         log.info("budget", "Budget exportiert", { layout: f.layout, lvs: lvs.length, positions: lvs.reduce((a, l) => a + positionCount(l), 0), bytes: bytes.length });
         info(t("budget.done"));
       }
@@ -527,8 +749,8 @@ export default function App() {
     const stats = { supplier: o.csv.meta.supplier, offerNo: o.csv.meta.offerNo, items: n, computedNet: o.csv.computedNet, offerNet: o.csv.meta.net ?? o.csv.total, excluded: o.excludedLines.length, target: o.target.kind };
     const tagMarkup = (d: Lv, groupId: Id) => {
       if (o.markup === undefined) return;
-      d.wonga ??= emptyLvExtras();
-      d.wonga.nodeMarkups[groupId] = o.markup;
+      d.quote ??= emptyLvExtras();
+      d.quote.nodeMarkups[groupId] = o.markup;
     };
     try {
       if (o.target.kind === "bidder") {
@@ -719,9 +941,9 @@ export default function App() {
   const onEdit = (id: Id, field: string, value: string) => {
     if (field === "markup") {
       mutate((d) => {
-        d.wonga ??= emptyLvExtras();
-        if (value === "") delete d.wonga.nodeMarkups[id];
-        else d.wonga.nodeMarkups[id] = value;
+        d.quote ??= emptyLvExtras();
+        if (value === "") delete d.quote.nodeMarkups[id];
+        else d.quote.nodeMarkups[id] = value;
       });
       return;
     }
@@ -825,6 +1047,8 @@ export default function App() {
     {
       label: t("menu.file"), title: t("tip.menu.file"),
       items: [
+        mi("file.newProject", () => setDialog("wizard"), off([!can(P, "editStructure"), why.edit])),
+        mi("file.addLv", () => setDialog("addLv"), off([!proj, why.proj], [!can(P, "editStructure"), why.edit])),
         mi("file.new", fileNew, { shortcut: "Ctrl+N", ...off([!can(P, "editStructure"), why.edit]) }),
         mi("file.open", fileOpen, { shortcut: "Ctrl+O" }),
         mi("file.save", () => fileSave(false), { shortcut: "Ctrl+S", ...off([!has, why.doc]) }),
@@ -931,7 +1155,7 @@ export default function App() {
     <LayoutContext.Provider value={layoutApi}>
       <div className={`app profile-${P} density-${L.density}`}>
         <header className="menubar">
-          <div className="brand">wonga</div>
+          <div className="brand" title={t("tip.brand")}>Quote<span className="alpha-badge">Alpha</span></div>
           {menus.map((m) => <Menu key={m.label} label={m.label} title={m.title} items={m.items} />)}
           <div className="spacer" />
           {P === "bidder" && <span className="pill bidder">{t("app.bidderMode")}</span>}
@@ -952,11 +1176,12 @@ export default function App() {
         {!lv ? (
           <div className="empty">
             <div className="empty-card">
-              <h1>wonga</h1>
+              <h1>Quote<span className="alpha-badge">Alpha</span></h1>
               <p>{t("dlg.aboutText", { v: version })}</p>
               <div className="empty-actions">
                 {([
-                  ["file.new", fileNew, !can(P, "editStructure"), "primary"],
+                  ["file.newProject", () => setDialog("wizard"), !can(P, "editStructure"), "primary"],
+                  ["file.new", fileNew, !can(P, "editStructure"), ""],
                   ["file.open", fileOpen, false, ""],
                   ["file.importExcel", importExcel, !can(P, "excelImport"), ""],
                   ["file.importOffer", () => setDialog("offer"), !can(P, "editStructure"), ""],
@@ -1010,18 +1235,24 @@ export default function App() {
 
             {proj && L.project && (
               <nav className="project-panel" style={{ width: L.projectWidth }}>
-                <div className="pp-head" title={proj.project.description}>
-                  <small>{t("project.title")}</small>
+                <button className="pp-head" title={[t("tip.project.head"), proj.project.description].filter(Boolean).join("\n")} onClick={() => setDialog("projectMaster")} disabled={!canStruct && !can(P, "editMeta")}>
+                  <small>{t("project.title")} <span className="pp-edit">✎</span></small>
                   <b>{proj.project.name || "-"}</b>
-                  {proj.project.client && <small>{proj.project.client}</small>}
-                </div>
+                  {proj.project.client && <small>{proj.project.client.split(/\r?\n/)[0]}</small>}
+                </button>
                 {proj.project.lvs.map((r) => (
-                  <button key={r.fileName} className={r.fileName.toLowerCase() === doc.name.toLowerCase() ? "on" : ""}
-                    onClick={() => openProjectLv(r.fileName)} title={t("tip.project.lv", { file: r.fileName })}>
-                    <span>{r.title || r.fileName}</span>
-                    <small>{formatNumber(D(r.net || 0), 2, locale)} {proj.project.currencySymbol}</small>
-                  </button>
+                  <div key={r.fileName} className={`pp-lv ${r.fileName.toLowerCase() === doc.name.toLowerCase() ? "on" : ""}`}>
+                    <button className="pp-lv-open" onClick={() => openProjectLv(r.fileName)} title={t("tip.project.lv", { file: r.fileName })}>
+                      <span>{r.title || r.fileName}</span>
+                      <small>{formatNumber(D(r.net || 0), 2, locale)} {proj.project.currencySymbol}</small>
+                    </button>
+                    <span className="pp-lv-tools">
+                      <button className="icon-btn" {...tb("project.renameLv", [!can(P, "editStructure"), why.edit])} onClick={() => setRenameLv({ fileName: r.fileName, title: r.title || "" })}>✎</button>
+                      <button className="icon-btn" {...tb("project.removeLv", [!can(P, "editStructure"), why.edit])} onClick={() => removeProjectLv(r.fileName)}>✕</button>
+                    </span>
+                  </div>
                 ))}
+                <button className="pp-add" {...tb("project.addLv", [!can(P, "editStructure"), why.edit])} onClick={() => setDialog("addLv")}>+ {t("project.addLvShort")}</button>
                 <div className="pp-sum">
                   <small>{t("project.netTotal")}</small>
                   <b>{formatNumber(proj.project.lvs.reduce((a, r) => a.plus(D(r.net || 0)), D(0)), 2, locale)} {proj.project.currencySymbol}</b>
@@ -1030,7 +1261,7 @@ export default function App() {
             )}
             {proj && L.project && <Splitter dir="x" title={t("view.dragResize")} onDrag={(d) => dragTo("projectWidth", d, 1)} onEnd={endDrag} />}
             {module === "bids" && <PriceCheckView lv={lv} onJump={(id) => { setModule("lv"); jumpTo(id); }} />}
-            {module === "comparison" && <PriceComparisonView lv={lv} readOnly={doc.readOnly || !canPrices} update={mutate} onError={fail} onInfo={info} />}
+            {module === "comparison" && <PriceComparisonView lv={lv} exportName={() => budgetFileName(exportMaster(), new Date(), "Preisspiegel")} readOnly={doc.readOnly || !canPrices} update={mutate} onError={fail} onInfo={info} />}
             <div className={`main-area dock-${L.propsDock}`} style={module !== "lv" ? { display: "none" } : undefined}>
             <main className="center">
               {totals && (
@@ -1165,9 +1396,22 @@ export default function App() {
         )}
         {dialog === "about" && (
           <Modal title={t("help.about")} onClose={() => setDialog(null)}>
+            <p><b>{t("about.name")}</b></p>
             <p>{t("dlg.aboutText", { v: version })}</p>
+            <p className="hint">{t("about.alpha")}</p>
           </Modal>
         )}
+        {dialog === "wizard" && <ProjectWizard defaultCreator={prefs.creator} onClose={() => setDialog(null)} onFinish={createFromWizard} />}
+        {dialog === "addLv" && proj && (
+          <NameDialog title={t("file.addLv")} label={t("wiz.lvName")} initial={`LV ${proj.project.lvs.length + 1}`} hint={t("project.addLvHint")}
+            preview={(v) => lvFileName(projectBase(), v)} onClose={() => setDialog(null)} onOk={addLvToOpenProject} />
+        )}
+        {renameLv && (
+          <NameDialog title={t("project.renameLv")} label={t("wiz.lvName")} initial={renameLv.title} hint={t("project.renameHint", { file: renameLv.fileName })}
+            onClose={() => setRenameLv(null)} onOk={(v) => renameProjectLvTo(renameLv.fileName, v)} />
+        )}
+        {dialog === "projectMaster" && proj && <ProjectMasterDialog initial={projectMaster(proj.project)} onClose={() => setDialog(null)} onSave={saveProjectMaster} />}
+        {firstRun && <LanguageDialog initial={prefs.lang} onChoose={(lang) => { setFirstRun(false); setPrefs({ ...prefs, lang }); }} />}
       </div>
     </LayoutContext.Provider>
     </I18nContext.Provider>

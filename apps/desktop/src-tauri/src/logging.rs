@@ -1,8 +1,8 @@
-//! File logging for wonga.
+//! File logging for quote.
 //!
-//! One file per day `wonga-YYYY-MM-DD.log` in the app log directory
-//! (Windows `%LOCALAPPDATA%\de.cheil.wonga\logs`, macOS `~/Library/Logs/de.cheil.wonga`,
-//! Linux `~/.local/share/de.cheil.wonga/logs`). Each line is one JSON object:
+//! One file per day `quote-YYYY-MM-DD.log` in the app log directory
+//! (Windows `%LOCALAPPDATA%\de.cheil.quote\logs`, macOS `~/Library/Logs/de.cheil.quote`,
+//! Linux `~/.local/share/de.cheil.quote/logs`). Each line is one JSON object:
 //! `{"time":"2026-12-02T15:04:05.123+01:00","level":"error","area":"file","message":"...","context":{...}}`.
 //! Files older than 30 days are deleted at start.
 
@@ -21,11 +21,11 @@ static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 static WRITE: Mutex<()> = Mutex::new(());
 
 pub fn file_name(date: NaiveDate) -> String {
-    format!("wonga-{}.log", date.format("%Y-%m-%d"))
+    format!("quote-{}.log", date.format("%Y-%m-%d"))
 }
 
 fn parse_date(name: &str) -> Option<NaiveDate> {
-    let d = name.strip_prefix("wonga-")?.strip_suffix(".log")?;
+    let d = name.strip_prefix("quote-")?.strip_suffix(".log")?;
     NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()
 }
 

@@ -15,12 +15,14 @@ interface Props {
   update: (fn: (d: Lv) => void) => void;
   onError: (e: unknown) => void;
   onInfo: (msg: string) => void;
+  /** Suggested file name of the Excel export. */
+  exportName: () => string;
 }
 
 type Row = { kind: "group"; g: GroupComparison } | { kind: "pos"; p: PositionComparison; depth: number };
 
 /** Preisspiegel: cost estimate and all bidders side by side, cheapest value green, outliers red. */
-export function PriceComparisonView({ lv, readOnly, update, onError, onInfo }: Props) {
+export function PriceComparisonView({ lv, readOnly, update, onError, onInfo, exportName }: Props) {
   const { t, locale, lang } = useI18n();
   const [thr, setThr] = useState(() => getThreshold(DEFAULT_DEVIATION_THRESHOLD));
   const [active, setActive] = useState<Id | null>(lv.bidders[0]?.id ?? null);
@@ -89,7 +91,7 @@ export function PriceComparisonView({ lv, readOnly, update, onError, onInfo }: P
   const exportXlsx = async () => {
     try {
       const bytes = await exportPriceComparisonXlsx(lv, { threshold: thr, language: lang === "de" ? "de" : "en", title: lv.meta.lvName });
-      await writeBytesAs(`${(lv.meta.lvName || "LV").replace(/[\\/:*?"<>|]/g, "_")}_Preisspiegel.xlsx`, bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME);
+      await writeBytesAs(exportName(), bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME);
     } catch (e) {
       onError(e);
     }

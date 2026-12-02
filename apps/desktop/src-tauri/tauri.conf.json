@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Wonga",
+  "productName": "Quote",
   "version": "0.1.0",
-  "identifier": "de.cheil.wonga",
+  "identifier": "de.cheil.quote",
   "build": {
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Wonga",
+        "title": "Quote",
         "width": 1400,
         "height": 900,
         "minWidth": 1000,
@@ -29,7 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Wonga",
+    "publisher": "Quote",
     "category": "Business",
     "shortDescription": "AVA-Software für Bauausschreibungen",
     "icon": [

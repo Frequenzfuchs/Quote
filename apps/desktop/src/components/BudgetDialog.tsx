@@ -22,9 +22,9 @@ export interface BudgetForm {
 
 /** Initial form from the project sidecar, the project and the current LV. */
 export function initialBudgetForm(project: Project | null, lvCurrency: string, fallback: { client: string; creator: string; vat: string; footer: string }): BudgetForm {
-  const b = project?.wonga?.budget ?? {};
+  const b = project?.quote?.budget ?? {};
   const include: Record<string, boolean> = {};
-  for (const r of project?.lvs ?? []) include[r.fileName] = project?.wonga?.lvs[r.fileName]?.include !== false;
+  for (const r of project?.lvs ?? []) include[r.fileName] = project?.quote?.lvs[r.fileName]?.include !== false;
   return {
     layout: b.layout ?? "international",
     include,

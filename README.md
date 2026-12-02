@@ -1,4 +1,6 @@
-# Wonga
+# Quote
+
+> Frühe Alpha-Version. Früherer Arbeitsname: wonga.
 
 AVA-Software für Ausschreibung, Vergabe und Abrechnung. Läuft lokal auf Windows und macOS, Oberfläche und Druck in Deutsch, Englisch und Koreanisch.
 
@@ -7,10 +9,10 @@ AVA-Software für Ausschreibung, Vergabe und Abrechnung. Läuft lokal auf Window
 Jeder Push auf `main` baut die App auf GitHub:
 
 1. Im Repository auf **Actions** gehen, den letzten grünen Lauf von **Build** öffnen.
-2. Unten unter **Artifacts** `wonga-windows` (.exe/.msi) oder `wonga-macos` (.dmg) laden.
+2. Unten unter **Artifacts** `quote-windows` (.exe/.msi) oder `quote-macos` (.dmg) laden.
 3. Solange die App nicht signiert ist:
    - Windows: SmartScreen meldet einen unbekannten Herausgeber. "Weitere Informationen" und dann "Trotzdem ausführen".
-   - macOS: Die App im Finder mit Rechtsklick und "Öffnen" starten, danach "Öffnen" bestätigen. Bei "beschädigt" einmal im Terminal `xattr -dr com.apple.quarantine "/Applications/Wonga.app"` ausführen.
+   - macOS: Die App im Finder mit Rechtsklick und "Öffnen" starten, danach "Öffnen" bestätigen. Bei "beschädigt" einmal im Terminal `xattr -dr com.apple.quarantine "/Applications/Quote.app"` ausführen.
 
 ## Entwicklung in VS Code
 

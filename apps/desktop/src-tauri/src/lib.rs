@@ -1,4 +1,4 @@
-//! Wonga: native Hülle. Dateizugriff mit Sperrdatei und Sicherungsständen.
+//! Quote: native Hülle. Dateizugriff mit Sperrdatei und Sicherungsständen.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -12,7 +12,7 @@ pub mod logging;
 
 const MAX_BACKUPS: usize = 20;
 const LOCK_MAX_AGE_HOURS: i64 = 24;
-const BACKUP_DIR: &str = ".wonga-backup";
+const BACKUP_DIR: &str = ".quote-backup";
 
 // ---------- Datentypen ----------
 
@@ -138,7 +138,7 @@ fn backup_stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-/// Kopiert die bestehende Datei nach `<dir>/.wonga-backup/<name>.<stamp>` und behält die neuesten `keep`.
+/// Kopiert die bestehende Datei nach `<dir>/.quote-backup/<name>.<stamp>` und behält die neuesten `keep`.
 pub fn make_backup(path: &Path, stamp: &str, keep: usize) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
@@ -320,6 +320,18 @@ fn file_write_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn dir_create(path: String) -> Result<(), String> {
+    let p2 = path.clone();
+    let r = fs::create_dir_all(&path).map_err(|e| format!("Ordner anlegen fehlgeschlagen: {e}"));
+    logged("dir_create", &p2, r)
+}
+
+#[tauri::command]
+fn file_exists(path: String) -> bool {
+    Path::new(&path).exists()
+}
+
+#[tauri::command]
 fn log_write(level: String, area: String, message: String, context: Option<serde_json::Value>) {
     logging::write(&level, &area, &message, context);
 }
@@ -383,6 +395,8 @@ pub fn run() {
             doc_close,
             file_read_bytes,
             file_write_bytes,
+            dir_create,
+            file_exists,
             app_info,
             log_write,
             log_dir,
@@ -390,7 +404,7 @@ pub fn run() {
             log_export_bundle
         ])
         .build(tauri::generate_context!())
-        .expect("Fehler beim Start von Wonga");
+        .expect("Fehler beim Start von Quote");
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {

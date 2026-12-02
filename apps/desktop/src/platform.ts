@@ -167,7 +167,7 @@ export async function readBytesAt(path: string): Promise<Uint8Array | null> {
   }
 }
 
-/** Write a file without backup or lock, e.g. a "_wonga" sidecar (Tauri only). */
+/** Write a file without backup or lock, e.g. a "_quote" sidecar (Tauri only). */
 export async function writeBytesAt(path: string, bytes: Uint8Array | string): Promise<void> {
   if (!isTauri) return;
   const b = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
@@ -211,3 +211,28 @@ export async function logExportBundle(suggested: string): Promise<number | null>
   if (!path) return null;
   return await invoke<number>("log_export_bundle", { targetPath: path });
 }
+
+/* ---------- project wizard ---------- */
+
+/** Pick a folder (Tauri only). Returns null in the browser or when cancelled. */
+export async function pickDirectory(defaultPath?: string): Promise<string | null> {
+  if (!isTauri) return null;
+  const p = await openDialog({ directory: true, multiple: false, defaultPath });
+  return !p || Array.isArray(p) ? null : p;
+}
+
+/** Create a folder with all parents (Tauri only). */
+export async function dirCreate(path: string): Promise<void> {
+  if (isTauri) await invoke("dir_create", { path });
+}
+
+/** True if the path exists (Tauri only; always false in the browser). */
+export async function fileExists(path: string): Promise<boolean> {
+  if (!isTauri) return false;
+  try { return await invoke<boolean>("file_exists", { path }); } catch { return false; }
+}
+
+/** Path separator of a folder path ("\\" on Windows paths, else "/"). */
+export const sepOf = (dir: string) => (dir.includes("\\") && !dir.includes("/") ? "\\" : "/");
+/** Joins a folder and a name and makes sure exactly one separator is between them. */
+export const joinDir = (dir: string, name: string) => (!dir ? name : /[\\/]$/.test(dir) ? dir + name : dir + sepOf(dir) + name);

@@ -1,7 +1,32 @@
 import { useMemo, useState } from "react";
 import { checkLv, CURRENCY_PRESETS, D, parseDecimalInput, type Currency, type Id, type Lv, type PartialField } from "@ava/core";
 import { LANGUAGES, useI18n, type Lang } from "../i18n";
-import { defaultCompany, formatSupports, type Prefs } from "../prefs";
+import { defaultCompany, formatSupports, LOGO_MAX_CHARS, type Prefs } from "../prefs";
+import { fitLogoPx, LOGO_BOX } from "../coreBridge";
+import { pickFile } from "../platform";
+import { CHEIL_LOGO_PNG_BASE64 } from "@ava/core/src/assets/cheilLogo";
+
+const DEFAULT_LOGO_URL = `data:image/png;base64,${[CHEIL_LOGO_PNG_BASE64].flat().join("")}`;
+
+/** Scales a PNG or JPG into the logo box (height 120 px, max. width 500 px) and returns a PNG data URL. Transparency stays. */
+export async function normalizeLogo(bytes: Uint8Array, name: string): Promise<string> {
+  const mime = /\.png$/i.test(name) ? "image/png" : "image/jpeg";
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error("settings.logoUnreadable")); i.src = url; });
+    const { width, height } = fitLogoPx(img.naturalWidth, img.naturalHeight);
+    if (!width || !height) throw new Error("settings.logoUnreadable");
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, width, height);
+    return c.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export function Modal({ title, onClose, children, footer, className }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; className?: string }) {
   const { t } = useI18n();
@@ -201,9 +226,24 @@ export function PartialImportDialog({ onClose, onPick }: { onClose: () => void; 
   );
 }
 
-export function SettingsDialog({ prefs, onClose, onChange }: { prefs: Prefs; onClose: () => void; onChange: (p: Prefs) => void }) {
+export function SettingsDialog({ prefs, onClose, onChange, initialTab }: { prefs: Prefs; onClose: () => void; onChange: (p: Prefs) => void; initialTab?: "general" | "company" }) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<"general" | "company">("general");
+  const [logoMsg, setLogoMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
+  const changeLogo = async () => {
+    setLogoMsg(null);
+    try {
+      const f = await pickFile([{ name: "PNG / JPG", extensions: ["png", "jpg", "jpeg"] }]);
+      if (!f) return;
+      if (!/\.(png|jpe?g)$/i.test(f.name)) return setLogoMsg({ kind: "err", text: t("settings.logoType") });
+      const url = await normalizeLogo(f.bytes, f.name);
+      if (url.length > LOGO_MAX_CHARS) return setLogoMsg({ kind: "err", text: t("settings.logoTooBig", { kb: Math.round(url.length / 1024), max: Math.round(LOGO_MAX_CHARS / 1024) }) });
+      onChange({ ...prefs, company: { ...prefs.company, logo: url, showLogo: true } });
+      setLogoMsg({ kind: "ok", text: t("settings.logoSaved", { name: f.name }) });
+    } catch (e) {
+      setLogoMsg({ kind: "err", text: t(e instanceof Error ? e.message : String(e)) });
+    }
+  };
+  const [tab, setTab] = useState<"general" | "company">(initialTab ?? "general");
   const c = prefs.company;
   return (
     <Modal title={t("dlg.settingsTitle")} onClose={onClose} className="mid">
@@ -237,6 +277,18 @@ export function SettingsDialog({ prefs, onClose, onChange }: { prefs: Prefs; onC
             <textarea rows={5} value={c.footer} title={t("tip.settings.footer")} onChange={(e) => onChange({ ...prefs, company: { ...c, footer: e.target.value } })} />
           </label>
           <label className="check" title={t("tip.settings.logo")}><input type="checkbox" checked={c.showLogo} onChange={(e) => onChange({ ...prefs, company: { ...c, showLogo: e.target.checked } })} /> {t("settings.showLogo")}</label>
+          <div className="logo-row">
+            <div className={`logo-preview ${c.showLogo ? "" : "off"}`} title={t("tip.settings.logoPreview")}>
+              <img src={c.logo || DEFAULT_LOGO_URL} alt={t("settings.logo")} />
+            </div>
+            <div className="logo-actions">
+              <button onClick={changeLogo} title={t("tip.settings.logoChange")}>{t("settings.logoChange")}</button>
+              <button onClick={() => { setLogoMsg(null); onChange({ ...prefs, company: { ...c, logo: null } }); }} disabled={!c.logo} title={c.logo ? t("tip.settings.logoDefault") : `${t("tip.settings.logoDefault")} ${t("why.logoIsDefault")}`}>{t("settings.logoDefault")}</button>
+              <small className="hint">{c.logo ? t("settings.logoOwn") : t("settings.logoCheil")}</small>
+            </div>
+          </div>
+          <p className="hint">{t("settings.logoRule", { h: LOGO_BOX.heightPx, w: LOGO_BOX.maxWidthPx, hc: String(LOGO_BOX.exportHeightCm).replace(".", ","), wc: String(LOGO_BOX.exportMaxWidthCm).replace(".", ","), kb: Math.round(LOGO_MAX_CHARS / 1024) })}</p>
+          {logoMsg && <p className={`hint ${logoMsg.kind}`}>{logoMsg.text}</p>}
           <div><button title={t("tip.settings.restore")} onClick={() => onChange({ ...prefs, company: defaultCompany() })}>{t("settings.restore")}</button></div>
         </>
       )}

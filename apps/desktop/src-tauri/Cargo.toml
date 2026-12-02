@@ -1,11 +1,11 @@
 [package]
-name = "wonga"
+name = "quote"
 version = "0.1.0"
-description = "Wonga"
+description = "Quote"
 edition = "2021"
 
 [lib]
-name = "wonga_lib"
+name = "quote_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

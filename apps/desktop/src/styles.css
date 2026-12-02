@@ -372,3 +372,49 @@ input::placeholder, textarea::placeholder { color: #9aa49e; font-style: italic; 
 .ai-issue-btns { white-space: nowrap; text-align: right; }
 .ai-issue-btns button { font-size: 11px; padding: 1px 6px; margin-left: 4px; }
 .toast-link { margin-left: 12px; background: rgba(255,255,255,.2); color: #fff; border: 1px solid rgba(255,255,255,.5); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+
+/* ---------- Quote: brand badge, first start, wizard, project panel, logo ---------- */
+.brand .alpha-badge, .empty h1 .alpha-badge { display: inline-block; margin-left: 6px; padding: 1px 5px; border-radius: 3px; background: #b25d00; color: #fff; font-size: 9px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; vertical-align: middle; }
+.empty h1 .alpha-badge { font-size: 11px; padding: 2px 7px; }
+.modal.lang-first { min-width: 380px; }
+.lang-choice { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font-size: 15px; }
+.lang-choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.wizard .modal-body { min-height: 360px; }
+.wiz-steps { display: flex; gap: 4px; list-style: none; margin: 0 0 6px; padding: 0; }
+.wiz-steps li { flex: 1; }
+.wiz-steps button { width: 100%; text-align: left; border: none; border-bottom: 3px solid var(--line); border-radius: 0; background: transparent; padding: 6px 4px; color: var(--muted); }
+.wiz-steps b { display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%; background: var(--line); color: #fff; font-size: 11px; margin-right: 4px; }
+.wiz-steps li.on button { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.wiz-steps li.on b, .wiz-steps li.done b { background: var(--accent); }
+.wiz-steps li.done button { border-color: var(--accent-soft); }
+.wiz-count { margin-right: auto; align-self: center; }
+.wiz-lvs { display: flex; flex-direction: column; gap: 6px; }
+.wiz-lv { display: grid; grid-template-columns: 22px 1fr auto auto auto; gap: 4px; align-items: center; }
+.wiz-lv .wiz-file { grid-column: 2 / -1; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; margin-top: -3px; }
+.wiz-num { color: var(--muted); text-align: right; font-size: 12px; }
+.wiz-dir { display: flex; gap: 6px; }
+.wiz-dir input { flex: 1; }
+.wiz-preview { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: #fafbfa; }
+.wiz-preview ul { list-style: none; margin: 6px 0 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 3px; }
+.wiz-preview .recent-kind { display: inline-block; width: 60px; }
+.wiz-folder { display: block; margin-top: 4px; font-size: 12px; }
+.wiz-preview li.exists code { color: var(--err); }
+.hint.err, b.err { color: var(--err); }
+.hint.ok { color: var(--accent); }
+.project-panel .pp-head { display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%; border: none; border-radius: 0; background: transparent; cursor: pointer; }
+.project-panel .pp-head:hover:not(:disabled) { background: var(--accent-soft); }
+.pp-edit { opacity: 0; margin-left: 4px; }
+.pp-head:hover .pp-edit { opacity: 1; }
+.pp-lv { display: flex; align-items: stretch; }
+.pp-lv .pp-lv-open { flex: 1; min-width: 0; }
+.pp-lv.on .pp-lv-open { background: var(--accent-soft); border-left-color: var(--accent); font-weight: 600; }
+.project-panel .pp-lv-tools .icon-btn { padding: 2px 5px; border-left: 0; display: inline-block; }
+.project-panel .pp-add { flex-direction: row; justify-content: center; border: 1px dashed var(--line-strong); border-radius: 4px; }
+.pp-lv-tools { display: flex; align-items: center; opacity: 0; }
+.pp-lv:hover .pp-lv-tools, .pp-lv.on .pp-lv-tools { opacity: 1; }
+.project-panel .pp-add { margin: 6px 8px; border-style: dashed; color: var(--accent); }
+.logo-row { display: flex; gap: 14px; align-items: center; }
+.logo-preview { width: 250px; height: 60px; border: 1px dashed var(--line-strong); border-radius: 4px; display: flex; align-items: center; justify-content: flex-end; padding: 6px; background: repeating-conic-gradient(#f2f2f2 0% 25%, #fff 0% 50%) 50% / 12px 12px; }
+.logo-preview img { max-height: 100%; max-width: 100%; }
+.logo-preview.off { opacity: 0.35; }
+.logo-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }

@@ -27,9 +27,9 @@ interface Props {
 
 /** Sets or clears a markup override on a node (stored in the sidecar). */
 function setNodeMarkup(d: Lv, id: string, v?: string) {
-  d.wonga ??= emptyLvExtras();
-  if (v === undefined || v === "") delete d.wonga.nodeMarkups[id];
-  else d.wonga.nodeMarkups[id] = v;
+  d.quote ??= emptyLvExtras();
+  if (v === undefined || v === "") delete d.quote.nodeMarkups[id];
+  else d.quote.nodeMarkups[id] = v;
 }
 
 function CalcSummary({ lv, prices }: { lv: Lv; prices: ClientPrices }) {
@@ -145,12 +145,12 @@ function Tabs({ scope, tabs }: { scope: string; tabs: TabDef[] }) {
             title={[tab.disabled ? tab.disabledTitle ?? L.unsupportedTitle : tab.tip, t("tip.tabDrag")].filter(Boolean).join(". ")}
             draggable
             onClick={() => !tab.disabled && L.setActiveTab(scope, tab.id)}
-            onDragStart={(e) => { e.dataTransfer.setData("application/x-wonga-tab", tab.id); e.dataTransfer.effectAllowed = "move"; }}
-            onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-wonga-tab")) { e.preventDefault(); setOver(tab.id); } }}
+            onDragStart={(e) => { e.dataTransfer.setData("application/x-quote-tab", tab.id); e.dataTransfer.effectAllowed = "move"; }}
+            onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-quote-tab")) { e.preventDefault(); setOver(tab.id); } }}
             onDragLeave={() => setOver(null)}
             onDrop={(e) => {
               setOver(null);
-              const from = e.dataTransfer.getData("application/x-wonga-tab");
+              const from = e.dataTransfer.getData("application/x-quote-tab");
               if (!from || from === tab.id) return;
               e.preventDefault();
               const ids = sorted.map((x) => x.id);
@@ -354,19 +354,19 @@ function LvProps({ lv, totals, readOnly, update, canEditSettings, canEditPrices,
             </Field>
           )}
           <Field label={t("calc.lvMarkup")} title={t("calc.inheritHint")}>
-            <Num value={lv.wonga?.markup} decimals={2} disabled={readOnly || !canEditPrices} onChange={(v) => update((d) => { d.wonga ??= emptyLvExtras(); d.wonga.markup = v; })} />
+            <Num value={lv.quote?.markup} decimals={2} disabled={readOnly || !canEditPrices} onChange={(v) => update((d) => { d.quote ??= emptyLvExtras(); d.quote.markup = v; })} />
           </Field>
         </div>
         <Field label={t("calc.basis")} wide title={t("tip.basis")}>
           <select value={basisKey(lv)} disabled={readOnly || !canEditPrices} onChange={(e) => update((d) => {
-            d.wonga ??= emptyLvExtras();
+            d.quote ??= emptyLvExtras();
             const [type, id] = e.target.value.split(":");
-            d.wonga.priceBasis = type === "bidder" ? { type: "bidder", bidderId: id } : type === "offer" ? { type: "offer", offerId: id || undefined } : { type: "cost" };
+            d.quote.priceBasis = type === "bidder" ? { type: "bidder", bidderId: id } : type === "offer" ? { type: "offer", offerId: id || undefined } : { type: "cost" };
           })}>
             <option value="cost">{t("calc.basis.cost")}</option>
             {lv.bidders.map((b) => <option key={b.id} value={`bidder:${b.id}`}>{t("calc.basis.bidder", { name: b.name || b.legacyId || b.id })}</option>)}
-            {(lv.wonga?.offers.length ?? 0) > 0 && <option value="offer:">{t("calc.basis.offerAll")}</option>}
-            {lv.wonga?.offers.map((o) => <option key={o.id} value={`offer:${o.id}`}>{t("calc.basis.offer", { name: [o.supplier, o.offerNo].filter(Boolean).join(" ") || o.id })}</option>)}
+            {(lv.quote?.offers.length ?? 0) > 0 && <option value="offer:">{t("calc.basis.offerAll")}</option>}
+            {lv.quote?.offers.map((o) => <option key={o.id} value={`offer:${o.id}`}>{t("calc.basis.offer", { name: [o.supplier, o.offerNo].filter(Boolean).join(" ") || o.id })}</option>)}
           </select>
         </Field>
         <CalcSummary lv={lv} prices={prices} />
@@ -394,7 +394,7 @@ function GroupProps({ lv, totals, node, nodes, readOnly, update, canEditStructur
   const ph = t("multi.various");
   const title = common(groups, (g) => g.title);
   const disc = common(groups, (g) => (g.discount ? JSON.stringify(g.discount) : undefined));
-  const mk = common(groups, (g) => lv.wonga?.nodeMarkups[g.id]);
+  const mk = common(groups, (g) => lv.quote?.nodeMarkups[g.id]);
   const sum = (get: (id: string) => { toString(): string } | null | undefined) => groups.reduce((a, g) => a.plus(D(get(g.id)?.toString() ?? "0")), D(0));
   const c = lv.settings.currency;
   const tabs: TabDef[] = [
@@ -627,7 +627,7 @@ function PositionProps({ lv, totals, node, nodes, readOnly, update, canEditStruc
 }
 
 function basisKey(lv: Lv): string {
-  const b = lv.wonga?.priceBasis;
+  const b = lv.quote?.priceBasis;
   if (b?.type === "bidder") return `bidder:${b.bidderId}`;
   if (b?.type === "offer") return `offer:${b.offerId ?? ""}`;
   return "cost";
@@ -638,10 +638,10 @@ function PositionCalc({ lv, node, all, prices, disabled, update }: { lv: Lv; nod
   const s = lv.settings;
   const multi = all.length > 1;
   const cp = prices.positions.get(node.id);
-  const origin = lv.wonga?.origins[node.id];
+  const origin = lv.quote?.origins[node.id];
   const money = (v: { toString(): string } | null | undefined, dec: number) => (v === null || v === undefined ? "?" : `${formatNumber(v.toString(), dec, locale)} ${s.currency.symbol}`);
   const targets = all.filter((x) => x.kind !== "surcharge");
-  const mk = common(targets, (x) => lv.wonga?.nodeMarkups[x.id]);
+  const mk = common(targets, (x) => lv.quote?.nodeMarkups[x.id]);
   const sum = (get: (c: NonNullable<ReturnType<typeof prices.positions.get>>) => { toString(): string } | null | undefined) =>
     all.reduce((a, x) => { const c = prices.positions.get(x.id); const v = c && !c.optional ? get(c) : null; return v ? a.plus(D(v.toString())) : a; }, D(0));
   return (

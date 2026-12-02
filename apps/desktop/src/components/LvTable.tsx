@@ -135,7 +135,7 @@ export function LvTable(p: Props) {
     return false;
   };
 
-  const ownMarkup = (id: Id) => lv.wonga?.nodeMarkups[id];
+  const ownMarkup = (id: Id) => lv.quote?.nodeMarkups[id];
   const rawValue = (n: LvNode, col: Col): string => {
     if (col === "markup") { const m = ownMarkup(n.id); return m === undefined || m === "" ? "" : formatNumber(m, 2, locale); }
     if (n.type === "position") {
@@ -305,7 +305,7 @@ export function LvTable(p: Props) {
       if (col === "shortText") return <b>{lv.meta.lvName || t("node.lv")}</b>;
       if (col === "total") return <b>{money(totals.net.toString(), s.currency.decimals)}</b>;
       if (col === "clientTotal") return <b>{money(p.prices.clientNet.toString(), s.currency.decimals)}</b>;
-      if (col === "markup") return lv.wonga?.markup ? <span>{formatNumber(lv.wonga.markup, 2, locale)} %</span> : null;
+      if (col === "markup") return lv.quote?.markup ? <span>{formatNumber(lv.quote.markup, 2, locale)} %</span> : null;
       return null;
     }
     if (n.type === "group") {
@@ -380,10 +380,10 @@ export function LvTable(p: Props) {
         {visible.map((c) => (
           <div key={c.id} data-col={c.id} className={`c c-${c.id} ${colOver === c.id ? "col-over" : ""}`} draggable
             title={`${t(`col.long.${c.id}`)}. ${t("col.dragHint")}`}
-            onDragStart={(e) => { e.dataTransfer.setData("application/x-wonga-col", c.id); e.dataTransfer.effectAllowed = "move"; }}
-            onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-wonga-col")) { e.preventDefault(); setColOver(c.id); } }}
+            onDragStart={(e) => { e.dataTransfer.setData("application/x-quote-col", c.id); e.dataTransfer.effectAllowed = "move"; }}
+            onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-quote-col")) { e.preventDefault(); setColOver(c.id); } }}
             onDragLeave={() => setColOver(null)}
-            onDrop={(e) => { setColOver(null); const from = e.dataTransfer.getData("application/x-wonga-col") as Col; if (from) { e.preventDefault(); moveCol(from, c.id); } }}>
+            onDrop={(e) => { setColOver(null); const from = e.dataTransfer.getData("application/x-quote-col") as Col; if (from) { e.preventDefault(); moveCol(from, c.id); } }}>
             <span className="h-label">{t(`col.${c.id}`)}{(c.id === "unitPrice" || c.id === "total" || c.id === "clientUnitPrice" || c.id === "clientTotal") && ` [${disp ? disp.symbol : s.currency.symbol}]`}</span>
             <span className="col-resize" onPointerDown={(e) => startResize(e, c)} onClick={(e) => e.stopPropagation()} onDoubleClick={() => setCol(c.id, { width: DEFAULT_COLUMNS.find((d) => d.id === c.id)!.width })} />
           </div>

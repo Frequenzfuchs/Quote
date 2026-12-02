@@ -28,7 +28,12 @@ export const RECENT_MAX = 10;
 export interface CompanyPrefs {
   footer: string;
   showLogo: boolean;
+  /** Own logo as PNG data URL, normalised to LOGO_BOX. null = default Cheil logo. */
+  logo?: string | null;
 }
+
+/** Largest stored logo (data URL length, about 300 KB). */
+export const LOGO_MAX_CHARS = 300 * 1024;
 
 export const DEFAULT_COMPANY_FOOTER = [
   "Cheil Germany GmbH, Frankfurter Straße 4, 65760 Eschborn",
@@ -37,7 +42,7 @@ export const DEFAULT_COMPANY_FOOTER = [
   "Handelsregister: HRB 6360 | USt-IdNr.: DE237911006",
 ].join("\n");
 
-export const defaultCompany = (): CompanyPrefs => ({ footer: DEFAULT_COMPANY_FOOTER, showLogo: true });
+export const defaultCompany = (): CompanyPrefs => ({ footer: DEFAULT_COMPANY_FOOTER, showLogo: true, logo: null });
 
 /** Adds or moves an entry to the top. Pinned entries stay; the list keeps at most RECENT_MAX entries. */
 export function touchRecent(list: RecentFile[], e: Omit<RecentFile, "date" | "pinned">): RecentFile[] {
@@ -64,13 +69,41 @@ export interface Prefs {
   activeView: string | null;
   recent: RecentFile[];
   company: CompanyPrefs;
+  /** Default creator for new projects (Ersteller). */
+  creator: string;
 }
 
-const KEY = "wonga.prefs";
+const KEY = "quote.prefs";
+/** Key of the earlier app name; taken over once. */
+const LEGACY_KEYS = ["wonga.prefs"];
+
+/** Reads the stored prefs and takes over the old "wonga.prefs" once. */
+function readStored(): string | null {
+  try {
+    const cur = localStorage.getItem(KEY);
+    if (cur) return cur;
+    for (const k of LEGACY_KEYS) {
+      const old = localStorage.getItem(k);
+      if (old) { localStorage.setItem(KEY, old); localStorage.removeItem(k); return old; }
+    }
+  } catch { /* no storage */ }
+  return null;
+}
+
+/** True on a new installation (no prefs stored yet, also none under the old name). */
+export function isFirstRun(): boolean {
+  return readStored() === null;
+}
+
+/** Language suggested from the system language. */
+export function systemLang(): Lang {
+  const l = navigator.language?.toLowerCase() ?? "";
+  return l.startsWith("ko") ? "ko" : l.startsWith("de") ? "de" : l.startsWith("en") ? "en" : "de";
+}
 
 export function loadPrefs(): Prefs {
   const def: Prefs = {
-    lang: (navigator.language?.slice(0, 2) as Lang) === "ko" ? "ko" : navigator.language?.startsWith("en") ? "en" : "de",
+    lang: systemLang(),
     profile: (import.meta.env.VITE_PROFILE as Profile) || "planner",
     enterMovesDown: true,
     stripPasteFormatting: true,
@@ -79,9 +112,10 @@ export function loadPrefs(): Prefs {
     activeView: null,
     recent: [],
     company: defaultCompany(),
+    creator: "",
   };
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const raw = JSON.parse(readStored() ?? "{}");
     const views: Record<string, Layout> = {};
     for (const [k, v] of Object.entries(raw.views ?? {})) views[k] = normalizeLayout(v as Layout);
     // showCostGroup is a removed legacy setting (DIN 276) and is dropped here.
