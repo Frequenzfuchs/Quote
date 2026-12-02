@@ -200,4 +200,70 @@ export interface Lv {
   modifiedAt: string;
   /** Original AVAPLAN document (item list emptied) for lossless saving as .aslv. */
   legacy?: { doc: XDoc };
+  /**
+   * Data the .aslv format cannot store (markups, offer origins, budget settings).
+   * Never written into the .aslv; saved in the sidecar file "X.aslv_wonga" (see sidecar.ts).
+   */
+  wonga?: LvExtras;
+}
+
+/* ============================================================ wonga extras */
+
+/** Purchase price basis for client prices. */
+export type PriceBasis =
+  | { type: "cost" }
+  | { type: "bidder"; bidderId: Id }
+  /** Unit prices of an imported offer (ImportOrigin.unitPrice). */
+  | { type: "offer"; offerId?: Id };
+
+/** Where an imported position came from. */
+export interface ImportOrigin {
+  /** "pdf", "text", "excel", "gaeb" or free text. */
+  source: string;
+  /** File name of the offer, if known. */
+  file?: string;
+  supplier?: string;
+  offerNo?: string;
+  date?: string;
+  /** Id of the offer in LvExtras.offers. */
+  offerId?: Id;
+  /** Net unit price from the offer (purchase price). */
+  unitPrice?: Dec;
+  /** Parser confidence 0..1. */
+  confidence?: number;
+}
+
+export interface OfferRef {
+  id: Id;
+  supplier?: string;
+  offerNo?: string;
+  date?: string;
+  source?: string;
+  file?: string;
+  currency?: string;
+  net?: Dec;
+}
+
+export interface BudgetSettings {
+  /** "Not included:" list of the international layout. */
+  notIncluded?: string[];
+  /** Remark column per node id. */
+  remarks?: Record<Id, string>;
+  layout?: "international" | "local";
+  language?: "en" | "de";
+}
+
+export interface LvExtras {
+  /** Markup in percent for the whole LV; overrides the project default. */
+  markup?: Dec;
+  /** Markup overrides per group or position id. Nearest one wins. */
+  nodeMarkups: Record<Id, Dec>;
+  priceBasis?: PriceBasis;
+  origins: Record<Id, ImportOrigin>;
+  offers: OfferRef[];
+  budget: BudgetSettings;
+  /** Sidecar node entries that matched no node; kept so a later save does not lose them. */
+  orphans: unknown[];
+  /** Unknown top-level sidecar keys, kept verbatim. */
+  extra: Record<string, unknown>;
 }

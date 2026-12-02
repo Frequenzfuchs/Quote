@@ -4,6 +4,7 @@
  */
 import { compute } from "../calc";
 import type { Lv } from "../model";
+import type { ProjectExtras } from "../sidecar";
 import { avaNow, avaNum } from "./aslv";
 import { attr, child, children, cloneX, el, params, parseXml, serializeXml, setAttr, setParam, type XDoc, type XNode } from "./xml";
 
@@ -28,6 +29,8 @@ export interface Project {
   createdAt: string;
   modifiedAt: string;
   legacy?: { doc: XDoc };
+  /** wonga-only data, saved in "P.asproj_wonga" (see sidecar.ts). */
+  wonga?: ProjectExtras;
 }
 
 export function isAsproj(data: string | Uint8Array): boolean {

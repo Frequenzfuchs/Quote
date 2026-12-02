@@ -13,3 +13,7 @@ export * from "./legacy/xml";
 export * from "./legacy/rtf";
 export * from "./legacy/aslv";
 export * from "./legacy/asproj";
+export * from "./sidecar";
+export * from "./pricing";
+export * from "./budget";
+export * from "./import/offer";
