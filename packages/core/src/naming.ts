@@ -36,11 +36,12 @@ export function safeNamePart(s: string, max = NAME_PART_MAX): string {
   return out;
 }
 
-type MasterLike = Pick<ProjectMaster, "client" | "project"> | Project;
+type MasterLike = Pick<ProjectMaster, "client" | "project"> | Project | null | undefined;
 
+/** Name parts with placeholders "Kunde" and "Projekt" for missing master data (also without project). */
 function parts(m: MasterLike): { client: string; project: string } {
-  const pm = "format" in m ? projectMasterOf(m) : m;
-  return { client: safeNamePart(pm.client) || "Kunde", project: safeNamePart(pm.project) || "Projekt" };
+  const pm = !m ? { client: "", project: "" } : "format" in m ? projectMasterOf(m) : m;
+  return { client: safeNamePart(pm.client ?? "") || "Kunde", project: safeNamePart(pm.project ?? "") || "Projekt" };
 }
 
 /** "YYMMDD_Kunde_Projekt". Accepts master data or a read project (client = first line of ProjAGAdr). */
@@ -57,7 +58,7 @@ export function projectFileName(master: MasterLike, date: Date = new Date()): st
 /** "YYMMDD_Kunde_Projekt_<LV-Name>.aslv". base is either master data or a ready file base. */
 export function lvFileName(base: MasterLike | string, lvName: string, date: Date = new Date()): string {
   const b = typeof base === "string" ? base.replace(/\.(asproj|aslv)$/i, "") : projectFileBase(base, date);
-  return `${b}_${safeNamePart(lvName) || "LV"}.aslv`;
+  return `${b}_${safeNamePart(lvName ?? "") || "LV"}.aslv`;
 }
 
 /** "YYMMDD_Kunde_Projekt_Budget_HHMMSS.xlsx" */

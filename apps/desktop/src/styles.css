@@ -430,3 +430,18 @@ input::placeholder, textarea::placeholder { color: #9aa49e; font-style: italic; 
 .pp-add-pop { left: 8px; right: 8px; min-width: 0; top: calc(100% - 4px); }
 .pp-lv[draggable="true"] { cursor: grab; }
 .pp-lv.drop-ok { outline: 1px dashed var(--line-strong); outline-offset: -2px; }
+
+/* ---------- guards: error panel, wait hint, recovery ---------- */
+.error-panel { background: var(--panel, #fff); border: 1px solid #c0392b; border-radius: 8px; padding: 16px 18px; margin: 16px; max-width: 640px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.error-panel h3 { margin: 0 0 6px; color: #a93226; }
+.error-msg { white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; background: #faf3f2; border-radius: 4px; padding: 8px; font-size: 12px; }
+.error-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.modal-bg > .error-panel { margin: auto; }
+.error-page { display: flex; align-items: center; justify-content: center; height: 100vh; background: var(--bg); }
+.busy-bg { position: fixed; inset: 0; background: rgba(0,0,0,.18); display: flex; align-items: center; justify-content: center; z-index: 200; cursor: progress; }
+.busy { background: #fff; border-radius: 8px; padding: 14px 18px; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+.busy small { grid-column: 2; }
+.spinner { width: 18px; height: 18px; border: 3px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.rec-list { display: flex; flex-direction: column; gap: 6px; }
+.rec-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--line, #ddd); border-radius: 6px; }

@@ -52,3 +52,18 @@ Für Zulieferer kann ein eigener Installer gebaut werden, der fest im Bieter-Mod
 - Oberfläche: `apps/desktop/src/i18n/<sprache>.ts`, Deutsch ist die Referenz. Eine neue Sprache ist eine neue Datei plus ein Eintrag in `LANGUAGES`.
 - Druck: eigene Drucksprache je LV (`settings.printLanguage`), unabhängig von der Oberfläche.
 - Die koreanischen Texte sind ein Entwurf und brauchen eine fachliche Durchsicht.
+
+## Leitplanken
+
+- Kundenbudget nur für LVs in einem geöffneten Projekt. Ohne Projekt sind Menüpunkt und Werkzeugknopf grau, der Tooltip nennt den Grund. Das Kürzel Strg+Umschalt+B öffnet dann einen Dialog mit "Neues Projekt mit diesem LV anlegen": Der Projekt-Assistent startet mit den Stammdaten des LV, das erste LV übernimmt per `importLvIntoProject` den Inhalt des geöffneten LV (Kopie mit Standardnamen, Begleitdatei inklusive).
+- Fehlen im Projekt Kunde oder Projektname (`missingProjectMaster` im Kern), erscheint statt des Budget-Dialogs ein Hinweis mit "Stammdaten bearbeiten".
+- Error Boundaries, Wartehinweis mit Zeitlimit und Panic-Schutz in Rust: siehe LOGGING.md.
+
+## Wiederherstellung
+
+- Alle 2 Minuten und vor riskanten Aktionen (Export, Import, Projekt anlegen, LV hinzufügen, verschieben, umbenennen, entfernen, Stammdaten) schreibt Quote den aktuellen Stand als JSON: LV als `.aslv`-Bytes (Base64), Begleitdatei `_quote`, `.asproj` und Projekt-Begleitdatei. Unveränderte Stände werden nicht erneut geschrieben (`apps/desktop/src/recovery.ts`).
+- Desktop: `app_data_dir/recovery/<sitzung>.json` über die Commands `recovery_write`, `recovery_list`, `recovery_delete`, `recovery_heartbeat` (`src-tauri/src/recovery.rs`). Stände älter als 14 Tage löscht Quote beim Start.
+- Browser: `localStorage` unter `quote.recovery.<sitzung>`, höchstens 3,5 Mio. Zeichen je Stand (größere werden mit Log-Warnung übersprungen).
+- Sauberes Beenden löscht den Stand der Sitzung. Desktop: beim Beenden nur, wenn das Fenster in den letzten 90 s ein Lebenszeichen geschickt hat und kein Fehler das Behalten verlangt hat. Ein weißes Fenster (WebView abgestürzt) oder ein Panic hinterlässt den Stand also. Browser: `pagehide`.
+- Beim nächsten Start: "Quote wurde nicht sauber beendet. Wiederherstellen?" mit Liste (Datei, Projekt, Zeit, ungespeichert). Ein wiederhergestelltes LV ist ungespeichert, bis man speichert. "Später" behält die Stände, "Alle verwerfen" löscht sie.
+- Grenze: Im Browser stellt Quote bei Projekten nur das offene LV und die `.asproj` wieder her, die übrigen LV-Bytes des Zips nicht.

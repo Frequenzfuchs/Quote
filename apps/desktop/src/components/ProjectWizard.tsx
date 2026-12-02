@@ -13,6 +13,21 @@ export interface WizardResult {
   /** Target folder (desktop) or null (browser: zip download). */
   dir: string | null;
   subfolder: boolean;
+  /** The first LV takes over the content of the open LV ("Neues Projekt mit diesem LV"). */
+  adopt?: boolean;
+}
+
+/** Prefill for the wizard, e.g. from an open LV without project. */
+export interface WizardInitial {
+  client?: string;
+  clientAddress?: string;
+  project?: string;
+  creator?: string;
+  vatRate?: string;
+  currency?: string;
+  lvNames?: string[];
+  /** File name of the LV the first LV takes over; shows a hint on step 3. */
+  adoptName?: string;
 }
 
 /** Folder the files go to, with the optional sub folder. */
@@ -73,12 +88,15 @@ function MasterFields({ m, set, step, contact, setContact }: { m: ProjectMaster;
 
 const vatOk = (v: string) => /^\d+([.,]\d+)?$/.test(v.trim());
 
-export function ProjectWizard({ defaultCreator, onClose, onFinish }: { defaultCreator: string; onClose: () => void; onFinish: (r: WizardResult) => void }) {
+export function ProjectWizard({ defaultCreator, onClose, onFinish, initial }: { defaultCreator: string; onClose: () => void; onFinish: (r: WizardResult) => void; initial?: WizardInitial }) {
   const { t } = useI18n();
   const [step, setStep] = useState(1);
-  const [m, setM] = useState<ProjectMaster>({ client: "", clientAddress: "", project: "", description: "", creator: defaultCreator, vatRate: "19", currency: "EUR", date: new Date() });
+  const [m, setM] = useState<ProjectMaster>({
+    client: initial?.client ?? "", clientAddress: initial?.clientAddress ?? "", project: initial?.project ?? "", description: "",
+    creator: initial?.creator || defaultCreator, vatRate: initial?.vatRate || "19", currency: initial?.currency || "EUR", date: new Date(),
+  });
   const [contact, setContact] = useState("");
-  const [lvs, setLvs] = useState<string[]>(["LV 1"]);
+  const [lvs, setLvs] = useState<string[]>(initial?.lvNames?.length ? initial.lvNames : ["LV 1"]);
   const [dir, setDir] = useState<string | null>(null);
   const [subfolder, setSubfolder] = useState(true);
   const [existing, setExisting] = useState<string[]>([]);
@@ -104,7 +122,7 @@ export function ProjectWizard({ defaultCreator, onClose, onFinish }: { defaultCr
   ];
   const stepTitles = [t("wiz.step1"), t("wiz.step2"), t("wiz.step3"), t("wiz.step4")];
   const move = (i: number, d: -1 | 1) => setLvs((a) => { const b = [...a]; const j = i + d; if (j < 0 || j >= b.length) return a; [b[i], b[j]] = [b[j], b[i]]; return b; });
-  const finish = () => onFinish({ master: { ...m, clientAddress: [m.clientAddress.trim(), contact.trim() ? `${t("wiz.attn")} ${contact.trim()}` : ""].filter(Boolean).join("\n") }, contact, lvNames: lvs.map((x) => x.trim()), dir, subfolder });
+  const finish = () => onFinish({ master: { ...m, clientAddress: [m.clientAddress.trim(), contact.trim() ? `${t("wiz.attn")} ${contact.trim()}` : ""].filter(Boolean).join("\n") }, contact, lvNames: lvs.map((x) => x.trim()), dir, subfolder, adopt: !!initial?.adoptName });
 
   const footer = (
     <>
@@ -138,6 +156,7 @@ export function ProjectWizard({ defaultCreator, onClose, onFinish }: { defaultCr
       {step === 3 && (
         <>
           <p className="hint">{t("wiz.lvHint")}</p>
+          {initial?.adoptName && <p className="hint">{t("wiz.adoptHint", { file: initial.adoptName })}</p>}
           <div className="wiz-lvs">
             {lvs.map((n, i) => (
               <div className="wiz-lv" key={i}>

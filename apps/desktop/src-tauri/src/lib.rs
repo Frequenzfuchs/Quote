@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use tauri::{Manager, RunEvent};
 
 pub mod logging;
+pub mod recovery;
 
 const MAX_BACKUPS: usize = 20;
 const LOCK_MAX_AGE_HOURS: i64 = 24;
@@ -217,7 +218,7 @@ pub fn save_impl(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 fn register(state: &LockRegistry, path: &Path) {
-    state.0.lock().unwrap().insert(path.to_path_buf());
+    state.0.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf());
 }
 
 fn open_common(state: &LockRegistry, path: &Path) -> Result<(bool, Option<String>), String> {
@@ -233,6 +234,24 @@ fn open_common(state: &LockRegistry, path: &Path) -> Result<(bool, Option<String
 
 // ---------- Commands ----------
 
+/// Runs a command body and turns a panic into an error result, so a bug in one
+/// command never ends the app (sync commands run on the main thread, where a
+/// panic would abort the process). The panic hook has already logged it.
+pub fn guarded<T>(op: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".into());
+            logging::write("error", "panic", &format!("{op}: Panic abgefangen"), Some(serde_json::json!({ "op": op, "error": msg })));
+            Err(format!("Interner Fehler in {op}: {msg}"))
+        }
+    }
+}
+
 /// Logs a failed file command with path and error, passes the result through.
 fn logged<T>(op: &str, path: &str, r: Result<T, String>) -> Result<T, String> {
     if let Err(e) = &r {
@@ -244,96 +263,101 @@ fn logged<T>(op: &str, path: &str, r: Result<T, String>) -> Result<T, String> {
 #[tauri::command]
 fn doc_open(state: tauri::State<LockRegistry>, path: String) -> Result<OpenResult, String> {
     let p2 = path.clone();
-    let r = (|| -> Result<OpenResult, String> {
+    let r = guarded("doc_open", || -> Result<OpenResult, String> {
         let p = PathBuf::from(&path);
         let content = fs::read_to_string(&p).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))?;
         let (read_only, locked_by) = open_common(&state, &p)?;
         Ok(OpenResult { content, read_only, locked_by })
-    })();
+    });
     logged("doc_open", &p2, r)
 }
 
 #[tauri::command]
 fn doc_open_bytes(state: tauri::State<LockRegistry>, path: String) -> Result<OpenBytesResult, String> {
     let p2 = path.clone();
-    let r = (|| -> Result<OpenBytesResult, String> {
+    let r = guarded("doc_open_bytes", || -> Result<OpenBytesResult, String> {
         let p = PathBuf::from(&path);
         let bytes = fs::read(&p).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))?;
         let (read_only, locked_by) = open_common(&state, &p)?;
         Ok(OpenBytesResult { bytes, read_only, locked_by })
-    })();
+    });
     logged("doc_open_bytes", &p2, r)
 }
 
 #[tauri::command]
 fn doc_save(state: tauri::State<LockRegistry>, path: String, content: String) -> Result<(), String> {
     let p2 = path.clone();
-    let r = (|| -> Result<(), String> {
+    let r = guarded("doc_save", || -> Result<(), String> {
         let p = PathBuf::from(&path);
         save_impl(&p, content.as_bytes())?;
         if acquire_lock(&p)?.is_none() {
             register(&state, &p);
         }
         Ok(())
-    })();
+    });
     logged("doc_save", &p2, r)
 }
 
 #[tauri::command]
 fn doc_save_bytes(state: tauri::State<LockRegistry>, path: String, bytes: Vec<u8>) -> Result<(), String> {
     let p2 = path.clone();
-    let r = (|| -> Result<(), String> {
+    let r = guarded("doc_save_bytes", || -> Result<(), String> {
         let p = PathBuf::from(&path);
         save_impl(&p, &bytes)?;
         if acquire_lock(&p)?.is_none() {
             register(&state, &p);
         }
         Ok(())
-    })();
+    });
     logged("doc_save_bytes", &p2, r)
 }
 
 #[tauri::command]
 fn doc_close(state: tauri::State<LockRegistry>, path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    release_lock(&p);
-    state.0.lock().unwrap().remove(&p);
-    Ok(())
+    guarded("doc_close", || {
+        let p = PathBuf::from(&path);
+        release_lock(&p);
+        state.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&p);
+        Ok(())
+    })
 }
 
 #[tauri::command]
 fn file_read_bytes(path: String) -> Result<Vec<u8>, String> {
     let p2 = path.clone();
-    let r = (|| -> Result<Vec<u8>, String> {
+    let r = guarded("file_read_bytes", || -> Result<Vec<u8>, String> {
         fs::read(&path).map_err(|e| format!("Lesen fehlgeschlagen: {e}"))
-    })();
+    });
     logged("file_read_bytes", &p2, r)
 }
 
 #[tauri::command]
 fn file_write_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
     let p2 = path.clone();
-    let r = (|| -> Result<(), String> {
+    let r = guarded("file_write_bytes", || -> Result<(), String> {
         fs::write(&path, bytes).map_err(|e| format!("Schreiben fehlgeschlagen: {e}"))
-    })();
+    });
     logged("file_write_bytes", &p2, r)
 }
 
 #[tauri::command]
 fn dir_create(path: String) -> Result<(), String> {
     let p2 = path.clone();
-    let r = fs::create_dir_all(&path).map_err(|e| format!("Ordner anlegen fehlgeschlagen: {e}"));
+    let r = guarded("dir_create", || fs::create_dir_all(&path).map_err(|e| format!("Ordner anlegen fehlgeschlagen: {e}")));
     logged("dir_create", &p2, r)
 }
 
 #[tauri::command]
 fn file_exists(path: String) -> bool {
-    Path::new(&path).exists()
+    guarded("file_exists", || Ok(Path::new(&path).exists())).unwrap_or(false)
 }
 
 #[tauri::command]
 fn log_write(level: String, area: String, message: String, context: Option<serde_json::Value>) {
-    logging::write(&level, &area, &message, context);
+    let _ = guarded("log_write", || {
+        logging::write(&level, &area, &message, context);
+        Ok(())
+    });
 }
 
 #[tauri::command]
@@ -343,8 +367,10 @@ fn log_dir() -> String {
 
 #[tauri::command]
 fn log_open_dir() -> Result<(), String> {
-    let d = logging::dir().ok_or("Kein Log-Verzeichnis")?;
-    logging::open_dir(d)
+    guarded("log_open_dir", || {
+        let d = logging::dir().ok_or("Kein Log-Verzeichnis")?;
+        logging::open_dir(d)
+    })
 }
 
 #[tauri::command]
@@ -356,7 +382,46 @@ fn log_export_bundle(app: tauri::AppHandle, target_path: String) -> Result<usize
         "arch": std::env::consts::ARCH,
         "created": chrono::Local::now().to_rfc3339(),
     });
-    logged("log_export_bundle", &target_path, logging::export_bundle(d, Path::new(&target_path), info))
+    logged("log_export_bundle", &target_path, guarded("log_export_bundle", || logging::export_bundle(d, Path::new(&target_path), info)))
+}
+
+fn recovery_dir(state: &recovery::RecoveryState) -> Result<PathBuf, String> {
+    state.0.lock().unwrap_or_else(|e| e.into_inner()).dir.clone().ok_or_else(|| "Kein Wiederherstellungsordner".to_string())
+}
+
+#[tauri::command]
+fn recovery_write(state: tauri::State<recovery::RecoveryState>, session: String, content: String) -> Result<(), String> {
+    let r = guarded("recovery_write", || {
+        let dir = recovery_dir(&state)?;
+        recovery::write(&dir, &session, &content)?;
+        let mut i = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        i.session = Some(session.clone());
+        i.last_beat = Some(std::time::Instant::now());
+        Ok(())
+    });
+    logged("recovery_write", &session, r)
+}
+
+#[tauri::command]
+fn recovery_list(state: tauri::State<recovery::RecoveryState>, exclude: String) -> Result<Vec<String>, String> {
+    guarded("recovery_list", || Ok(recovery::list(&recovery_dir(&state)?, &exclude)))
+}
+
+#[tauri::command]
+fn recovery_delete(state: tauri::State<recovery::RecoveryState>, session: String) -> Result<(), String> {
+    let r = guarded("recovery_delete", || recovery::delete(&recovery_dir(&state)?, &session));
+    logged("recovery_delete", &session, r)
+}
+
+#[tauri::command]
+fn recovery_heartbeat(state: tauri::State<recovery::RecoveryState>, session: String, keep: bool) -> Result<(), String> {
+    guarded("recovery_heartbeat", || {
+        let mut i = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        i.session = Some(recovery::safe_session(&session)?);
+        i.last_beat = Some(std::time::Instant::now());
+        i.keep = i.keep || keep;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -375,9 +440,18 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(LockRegistry::default())
+        .manage(recovery::RecoveryState::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_log_dir() {
                 logging::init(dir);
+            }
+            if let Ok(dir) = app.path().app_data_dir() {
+                let rdir = dir.join("recovery");
+                let removed = recovery::cleanup(&rdir, recovery::MAX_AGE_DAYS);
+                if removed > 0 {
+                    logging::write("info", "recovery", "Alte Wiederherstellungsstände gelöscht", Some(serde_json::json!({ "count": removed })));
+                }
+                app.state::<recovery::RecoveryState>().0.lock().unwrap_or_else(|e| e.into_inner()).dir = Some(rdir);
             }
             logging::write(
                 "info",
@@ -401,7 +475,11 @@ pub fn run() {
             log_write,
             log_dir,
             log_open_dir,
-            log_export_bundle
+            log_export_bundle,
+            recovery_write,
+            recovery_list,
+            recovery_delete,
+            recovery_heartbeat
         ])
         .build(tauri::generate_context!())
         .expect("Fehler beim Start von Quote");
@@ -409,8 +487,19 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             let reg = handle.state::<LockRegistry>();
-            for p in reg.0.lock().unwrap().drain() {
+            for p in reg.0.lock().unwrap_or_else(|e| e.into_inner()).drain() {
                 release_lock(&p);
+            }
+            // Clean exit: delete this session's snapshot, unless the window was dead or asked to keep it.
+            let rs = handle.state::<recovery::RecoveryState>();
+            let i = rs.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let (Some(dir), Some(session)) = (&i.dir, &i.session) {
+                if recovery::clean_exit_allowed(&i, std::time::Instant::now()) {
+                    let _ = recovery::delete(dir, session);
+                    logging::write("info", "app", "Sauber beendet", None);
+                } else {
+                    logging::write("warn", "recovery", "Beendet ohne Lebenszeichen des Fensters, Wiederherstellungsstand bleibt", Some(serde_json::json!({ "session": session, "keep": i.keep })));
+                }
             }
         }
     });
@@ -511,6 +600,13 @@ mod tests {
         assert_eq!(names.len(), 20);
         assert_eq!(names[0], "f.aslv.20250101-120005");
         assert_eq!(names[19], "f.aslv.20250101-120024");
+    }
+
+    #[test]
+    fn panic_in_command_becomes_error() {
+        let r: Result<(), String> = guarded("test", || panic!("kaputt"));
+        assert!(r.unwrap_err().contains("kaputt"));
+        assert_eq!(guarded("test", || Ok(5)).unwrap(), 5);
     }
 
     #[test]

@@ -109,7 +109,7 @@ export function clientAddressText(client: string, address?: string): string {
 
 /** Master data read back from a project (client = first line of ProjAGAdr). */
 export function projectMasterOf(project: Project): ProjectMaster {
-  const lines = project.client.split(/\r?\n/);
+  const lines = (project.client ?? "").split(/\r?\n/);
   const d = project.createdAt ? new Date(project.createdAt) : undefined;
   return {
     client: (lines[0] ?? "").trim(),
@@ -121,6 +121,19 @@ export function projectMasterOf(project: Project): ProjectMaster {
     currency: project.currencySymbol,
     date: d && !Number.isNaN(d.getTime()) ? d : undefined,
   };
+}
+
+/** Required master data for client exports (budget): customer and project name. */
+export type RequiredMasterField = "client" | "project";
+
+/** Required master data that are empty in the project; [] when the project is complete. */
+export function missingProjectMaster(project: Project | null | undefined): RequiredMasterField[] {
+  if (!project) return ["client", "project"];
+  const m = projectMasterOf(project);
+  const out: RequiredMasterField[] = [];
+  if (!m.client.trim()) out.push("client");
+  if (!(m.project ?? "").trim()) out.push("project");
+  return out;
 }
 
 /**

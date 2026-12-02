@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   bulkEdit, cloneWithNewIds, codecForExtension, convertLv, createGroup, createLv, createPosition, createText, CURRENCY_PRESETS,
   D, exportLvToExcel, findNode, formatMoney, formatNumber, importLvFromExcel, insertNode, locate, moveNodes,
@@ -7,7 +7,7 @@ import {
   type Id, type Lv, type LvNode, type TextKind, type GroupNode, canInsert,
   walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
   emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
-  type ForeignCurrency, type ProjectExtras,
+  type ForeignCurrency, type ProjectExtras, missingProjectMaster,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
 import { can, formatSupports, isFirstRun, loadPrefs, savePrefs, touchRecent, type Prefs, type RecentFile } from "./prefs";
@@ -21,7 +21,12 @@ import {
   addLvToProject, baseOfProjectPath, budgetFileName, createLvForProject, createProjectFromMaster, legacySidecarPaths, lvFileName, projectFileBase,
   projectFileName, projectMaster, importLvIntoProject, moveLvInProject, uniqueLvFileName, removeLvFromProject, renameProjectLv, sidecarPath as sidecarName, syncProjectMasterToLv, updateProjectMaster, type ProjectMaster,
 } from "./coreBridge";
-import { LanguageDialog, NameDialog, ProjectMasterDialog, ProjectWizard, targetDir, type WizardResult } from "./components/ProjectWizard";
+import { LanguageDialog, NameDialog, ProjectMasterDialog, ProjectWizard, targetDir, type WizardInitial, type WizardResult } from "./components/ProjectWizard";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import {
+  base64ToBytes, bytesToBase64, deleteSnapshot, heartbeat, installBrowserCleanExit, listSnapshots, RECOVERY_INTERVAL_MS, registerSnapshotBuilder, SESSION, snapshotNow,
+  type RecoverySnapshot,
+} from "./recovery";
 import { BudgetDialog, initialBudgetForm, type BudgetForm } from "./components/BudgetDialog";
 import { OfferImportDialog, type OfferImportResult } from "./components/OfferImportDialog";
 
@@ -37,6 +42,10 @@ import { BulkDialog, CheckDialog, ConvertDialog, ExcelExportDialog, Modal, Parti
 
 type MenuItem = { label: string; action?: () => void; disabled?: boolean; shortcut?: string; checked?: boolean; title?: string } | "sep";
 type Module = "lv" | "bids" | "comparison";
+/** Long exports and imports are cancelled after this time instead of freezing the window. */
+export const TASK_TIMEOUT_MS = 60_000;
+/** Guard dialogs for client exports. */
+type Guard = { kind: "noProject" } | { kind: "master"; missing: string[] };
 type DialogKind = null | "importLv" | "check" | "convert" | "bulk" | "excelExport" | "partial" | "settings" | "about" | "budget" | "offer" | "wizard" | "addLv" | "projectMaster";
 
 const DOC_FILTERS = [
@@ -135,7 +144,10 @@ function Splitter({ dir, onDrag, onEnd, title }: { dir: "x" | "y"; onDrag: (delt
   );
 }
 
-export default function App() {
+/** Bytes of a codec result (string or bytes). */
+const asBytes = (x: string | Uint8Array) => (typeof x === "string" ? new TextEncoder().encode(x) : x);
+
+export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
   const [firstRun, setFirstRun] = useState(isFirstRun);
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const setPrefs = (p: Prefs) => { setPrefsState(p); savePrefs(p); };
@@ -234,6 +246,84 @@ export default function App() {
     setToast({ msg: t(raw), kind: "error" });
   };
   const openLogDir = () => logOpenDir().catch((e) => setToast({ msg: String(e), kind: "error" }));
+
+  /* ---------- long tasks: wait hint and timeout ---------- */
+
+  const [busy, setBusy] = useState<string | null>(null);
+  /**
+   * Runs a long computation (export, import) with a wait hint. After TASK_TIMEOUT_MS
+   * it rejects with "error.timeout" so the window stays usable. File dialogs stay
+   * outside, the user may take as long as needed to pick a file.
+   */
+  const withBusy = async <T,>(label: string, fn: () => Promise<T> | T, timeoutMs = TASK_TIMEOUT_MS): Promise<T> => {
+    setBusy(label);
+    // Let the browser paint the wait hint before synchronous work starts.
+    await new Promise((r) => setTimeout(r, 30));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    try {
+      return await Promise.race([
+        Promise.resolve().then(fn),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("error.timeout")), timeoutMs); }),
+      ]);
+    } catch (e) {
+      if (e instanceof Error && e.message === "error.timeout") log.error("app", "Zeitüberschreitung", { task: label, ms: Date.now() - started });
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      setBusy(null);
+    }
+  };
+
+  /* ---------- guards for client exports ---------- */
+
+  const [guard, setGuard] = useState<Guard | null>(null);
+  const [wizardInit, setWizardInit] = useState<WizardInitial | undefined>(undefined);
+
+  /* ---------- automatic recovery ---------- */
+
+  const stateRef = useRef({ doc, proj });
+  stateRef.current = { doc, proj };
+  const buildSnapshot = (reason: string): RecoverySnapshot | null => {
+    const { doc: d, proj: p } = stateRef.current;
+    if (!d.lv && !p) return null;
+    let docPart: RecoverySnapshot["doc"] = null;
+    if (d.lv) {
+      try {
+        docPart = { name: d.name, path: d.path, dirty: d.dirty, aslv: bytesToBase64(asBytes(aslvCodec.write(d.lv))), sidecar: lvSidecarText(d.lv) };
+      } catch (e) {
+        log.warn("recovery", "LV nicht für die Wiederherstellung lesbar", { reason, ...errorInfo(e) });
+      }
+    }
+    let projPart: RecoverySnapshot["project"] = null;
+    if (p) {
+      try {
+        projPart = { fileName: p.fileName ?? null, path: p.path, asproj: writeAsproj(p.project), sidecar: writeSidecar(extractProjectSidecar(p.project)) };
+      } catch (e) {
+        log.warn("recovery", "Projekt nicht für die Wiederherstellung lesbar", { reason, ...errorInfo(e) });
+      }
+    }
+    if (!docPart && !projPart) return null;
+    return { version: 1, session: SESSION, savedAt: new Date().toISOString(), reason, doc: docPart, project: projPart };
+  };
+  useEffect(() => {
+    registerSnapshotBuilder(buildSnapshot);
+    installBrowserCleanExit();
+    void heartbeat();
+    const beat = setInterval(() => void heartbeat(), 20_000);
+    const timer = setInterval(() => void snapshotNow("timer"), RECOVERY_INTERVAL_MS);
+    return () => { clearInterval(beat); clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [recoverList, setRecoverList] = useState<RecoverySnapshot[] | null>(null);
+  useEffect(() => {
+    void listSnapshots(recoverOwn).then((list) => {
+      if (list.length) {
+        log.warn("recovery", "Wiederherstellungsstände gefunden", { count: list.length, own: recoverOwn });
+        setRecoverList(list);
+      }
+    });
+  }, [recoverOwn]);
   const exportLogs = async () => {
     try {
       const d = new Date();
@@ -427,6 +517,7 @@ export default function App() {
     if (!(await confirmDiscard())) return;
     await closeDoc(doc.path);
     docApi.close();
+    if (!proj) void deleteSnapshot();
   };
 
   const closeProject = async () => {
@@ -435,6 +526,7 @@ export default function App() {
     if (proj?.path) await closeDoc(proj.path);
     docApi.close();
     setProj(null);
+    void deleteSnapshot();
   };
 
   /* ---------- projects: wizard, add / rename / remove LV, master data ---------- */
@@ -444,16 +536,26 @@ export default function App() {
   /** Creates the project and its LVs from the wizard, saves them and opens the first LV. */
   const createFromWizard = async (r: WizardResult) => {
     setDialog(null);
-    if (!(await confirmDiscard())) return;
+    setWizardInit(undefined);
+    // Adopting the open LV keeps its content, so no discard question for it.
+    const adopt = r.adopt && lv ? structuredClone(lv) : null;
+    if (!adopt && !(await confirmDiscard())) return;
+    await snapshotNow("project-create");
     try {
       setPrefsState((cur) => { const next = { ...cur, creator: r.master.creator }; savePrefs(next); return next; });
       const date = r.master.date;
       const base = projectFileBase(r.master, date);
       let project = createProjectFromMaster(r.master);
-      const lvs = r.lvNames.map((n) => {
+      const lvs = r.lvNames.map((n, i) => {
+        const name = lvFileName(base, n);
+        if (i === 0 && adopt) {
+          // "Neues Projekt mit diesem LV": master data from the project, content from the open LV.
+          const res = importLvIntoProject(project, adopt, n, name);
+          return { name, lv: res.lv };
+        }
         const l = createLvForProject(project, n);
         normalizeForAslv(l);
-        return { name: lvFileName(base, n), lv: l };
+        return { name, lv: l };
       });
       for (const x of lvs) project = addLvToProject(project, x.name, x.lv);
       const pName = projectFileName(r.master, date);
@@ -464,6 +566,8 @@ export default function App() {
         for (const x of lvs) {
           const path = joinDir(folder, x.name);
           await saveDocBytes(path, x.name, aslvCodec.write(x.lv) as Uint8Array, SAVE_FILTERS);
+          const sc = lvSidecarText(x.lv);
+          if (sc) await writeBytesAt(sidecarName(path), sc);
           await closeDoc(path);
         }
         const pPath = joinDir(folder, pName);
@@ -480,12 +584,17 @@ export default function App() {
           const b = aslvCodec.write(x.lv) as Uint8Array;
           zipFiles[prefix + x.name] = b;
           map.set(x.name.toLowerCase(), b);
+          const sc = lvSidecarText(x.lv);
+          if (sc) {
+            zipFiles[prefix + sidecarName(x.name)] = enc.encode(sc);
+            map.set(sidecarName(x.name).toLowerCase(), enc.encode(sc));
+          }
         }
         downloadFile(`${base}.zip`, zipSync(zipFiles), "application/zip");
         await openProject(readAsproj(projText), null, map, pName);
         addRecent(`${base}.zip`, `${base}.zip`, "project");
       }
-      log.info("project", "Projekt angelegt", { file: pName, lvs: lvs.length, folder: r.dir ?? "zip" });
+      log.info("project", "Projekt angelegt", { file: pName, lvs: lvs.length, folder: r.dir ?? "zip", adopted: !!adopt });
       info(t("wiz.done", { n: lvs.length }));
     } catch (e) {
       fail(e, "project", { op: "createProject" });
@@ -509,6 +618,7 @@ export default function App() {
   const addLvToOpenProject = async (lvName: string) => {
     setDialog(null);
     if (!proj || !(await confirmDiscard())) return;
+    await snapshotNow("project");
     try {
       const taken = new Set(proj.project.lvs.map((r) => r.fileName.toLowerCase()));
       const base = projectBase();
@@ -580,6 +690,7 @@ export default function App() {
     const src = importSrc;
     setImportSrc(null);
     if (!proj || !src || !(await confirmDiscard())) return;
+    await snapshotNow("project");
     try {
       const fileName = await freeLvFileName(lvName);
       const { project, lv: next } = importLvIntoProject(proj.project, src.lv, lvName, fileName);
@@ -613,6 +724,7 @@ export default function App() {
   /** Moves an LV in the project list; desktop saves the .asproj at once, the browser marks it unsaved. */
   const moveProjectLv = async (from: number, to: number) => {
     if (!proj || from === to) return;
+    await snapshotNow("project");
     try {
       const project = moveLvInProject(proj.project, from, to);
       if (project === proj.project) return;
@@ -661,6 +773,7 @@ export default function App() {
   const renameProjectLvTo = async (fileName: string, title: string) => {
     setRenameLv(null);
     if (!proj) return;
+    await snapshotNow("project");
     try {
       await changeProjectLvFile(fileName, (l) => { l.meta.lvName = title; });
       const project = renameProjectLv(proj.project, fileName, title);
@@ -674,6 +787,7 @@ export default function App() {
 
   const removeProjectLv = async (fileName: string) => {
     if (!proj || !(await confirmDialog(t("project.removeConfirm", { file: fileName })))) return;
+    await snapshotNow("project");
     try {
       const project = removeLvFromProject(proj.project, fileName);
       await writeProject(project, proj.files);
@@ -688,6 +802,7 @@ export default function App() {
   const saveProjectMaster = async (m: ProjectMaster, syncLvs: boolean) => {
     setDialog(null);
     if (!proj) return;
+    await snapshotNow("project");
     try {
       let project = updateProjectMaster(proj.project, m);
       const failed: string[] = [];
@@ -725,7 +840,8 @@ export default function App() {
     try {
       const f = await pickAndReadBytes(XLS_FILTERS);
       if (!f) return;
-      const next = importLvFromExcel(f.bytes, lv ?? undefined);
+      await snapshotNow("import");
+      const next = await withBusy(t("busy.import"), () => importLvFromExcel(f.bytes, lv ?? undefined));
       if (lv) next.meta = { ...lv.meta };
       reportNormalized(normalizeForAslv(next));
       log.info("excel", "Excel importiert", { file: f.name, positions: positionCount(next) });
@@ -740,6 +856,7 @@ export default function App() {
     try {
       const f = await pickAndReadBytes(XLS_FILTERS);
       if (!f || !lv) return;
+      await snapshotNow("import");
       let result = { updated: 0, unmatched: [] as string[] };
       let removed: string[] = [];
       mutate((d) => { result = partialImportFromExcel(d, f.bytes, fields); removed = normalizeForAslv(d); });
@@ -755,7 +872,8 @@ export default function App() {
     setDialog(null);
     if (!lv) return;
     try {
-      const bytes = exportLvToExcel(lv, o);
+      await snapshotNow("export");
+      const bytes = await withBusy(t("busy.export"), () => exportLvToExcel(lv, o));
       if (await writeBytesAs(budgetFileName(exportMaster(), new Date()).replace(/\.xlsx$/, `.${o.format}`), bytes, [{ name: o.format.toUpperCase(), extensions: [o.format] }])) {
         log.info("excel", "Excel exportiert", { format: o.format, positions: positionCount(lv), bytes: bytes.length });
       }
@@ -792,21 +910,51 @@ export default function App() {
     return b ? applySidecar(readLv(b), readSidecar(await sidecarAt(path))) : null;
   };
 
+  /** The open LV belongs to the open project (client exports need its master data). */
+  const lvInProject = !!(lv && proj && proj.project.lvs.some((r) => r.fileName.toLowerCase() === doc.name.toLowerCase()));
+
+  /** Opens the budget dialog, or explains why it is not possible (also for the shortcut). */
+  const openBudget = () => {
+    if (!lv) return;
+    if (!proj || !lvInProject) {
+      log.info("budget", "Budget ohne Projekt verhindert", { file: doc.name || undefined });
+      return setGuard({ kind: "noProject" });
+    }
+    const missing = missingProjectMaster(proj.project);
+    if (missing.length) return setGuard({ kind: "master", missing });
+    setDialog("budget");
+  };
+
+  /** Guard dialog: start the project wizard with the open LV as the first LV. */
+  const startProjectWithLv = () => {
+    setGuard(null);
+    if (!lv) return;
+    const cur = CURRENCY_PRESETS.find((c) => c.code === lv.settings.currency.code)?.code;
+    const [client = "", ...addr] = (lv.meta.client ?? "").split(/\r?\n/);
+    setWizardInit({
+      client: client.trim(), clientAddress: addr.join("\n").trim(), project: lv.meta.projectName ?? "", creator: lv.meta.author ?? "",
+      vatRate: lv.settings.vatRate, currency: cur, lvNames: [lv.meta.lvName || doc.name.replace(/\.aslv$/i, "") || "LV 1"], adoptName: doc.name || t("app.untitled"),
+    });
+    setDialog("wizard");
+  };
+
   const exportBudget = async (f: BudgetForm) => {
     setDialog(null);
     if (!lv) return;
+    // Defensive: the menu is grey without project, but the dialog may be open from before.
+    if (!proj || !lvInProject) return setGuard({ kind: "noProject" });
+    await snapshotNow("export");
     try {
       const preset = (code: string) => CURRENCY_PRESETS.find((c) => c.code === code);
       const foreign: ForeignCurrency | undefined = f.foreign ? { code: f.foreign.code, symbol: preset(f.foreign.code)?.symbol, rate: D(f.foreign.rate.replace(",", ".")).toString() } : undefined;
       const notIncluded = f.notIncluded.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-      let project: Project | null = null;
+      const project = (await updateProjectExtras((ex) => {
+        ex.budget = { ...ex.budget, layout: f.layout, language: f.language, client: f.client, creator: f.creator, foreignCurrency: foreign, notIncluded, footer: f.footer, includeGate: f.includeGate, vatRate: f.vatRate.replace(",", "."), currencyCode: f.currencyCode };
+        for (const r of proj.project.lvs) ex.lvs[r.fileName] = { ...ex.lvs[r.fileName], include: !!f.include[r.fileName] };
+        if (!foreign) delete ex.budget.foreignCurrency;
+      })) ?? proj.project;
       const lvs: Lv[] = [];
-      if (proj) {
-        project = await updateProjectExtras((ex) => {
-          ex.budget = { ...ex.budget, layout: f.layout, language: f.language, client: f.client, creator: f.creator, foreignCurrency: foreign, notIncluded, footer: f.footer, includeGate: f.includeGate, vatRate: f.vatRate.replace(",", "."), currencyCode: f.currencyCode };
-          for (const r of proj.project.lvs) ex.lvs[r.fileName] = { ...ex.lvs[r.fileName], include: !!f.include[r.fileName] };
-          if (!foreign) delete ex.budget.foreignCurrency;
-        });
+      const bytes = await withBusy(t("busy.budget"), async () => {
         const missing: string[] = [];
         for (const r of proj.project.lvs) {
           if (!f.include[r.fileName]) continue;
@@ -814,31 +962,62 @@ export default function App() {
           if (l) lvs.push(l); else missing.push(r.fileName);
         }
         if (missing.length) info(t("budget.missing", { list: missing.join(", ") }));
-      } else lvs.push(lv);
-      if (!lvs.length) return fail(new Error("budget.noLv"));
-      const base = project ?? createProject(lv.meta.projectName || lv.meta.lvName);
-      const bytes = await exportBudgetXlsx(base, lvs, f.layout, {
-        language: f.language,
-        currency: preset(f.currencyCode) ?? lv.settings.currency,
-        foreignCurrency: foreign,
-        date: f.date ? new Date(f.date + "T12:00:00") : new Date(),
-        client: f.client,
-        creator: f.creator,
-        vatRate: D(f.vatRate.replace(",", ".")).toString(),
-        notIncluded,
-        includeGate: f.includeGate,
-        footer: f.footer || undefined,
-        defaultMarkup: project?.quote?.markup,
-        // undefined = default Cheil logo from the core, own logo from the prefs, null = no logo (Extras > Einstellungen > Firmendaten).
-        ...(!prefs.company.showLogo ? { logo: null } : prefs.company.logo ? { logo: dataUrlBytes(prefs.company.logo) } : {}),
+        if (!lvs.length) throw new Error("budget.noLv");
+        return exportBudgetXlsx(project, lvs, f.layout, {
+          language: f.language,
+          currency: preset(f.currencyCode) ?? lv.settings.currency,
+          foreignCurrency: foreign,
+          date: f.date ? new Date(f.date + "T12:00:00") : new Date(),
+          client: f.client,
+          creator: f.creator,
+          vatRate: D(f.vatRate.replace(",", ".")).toString(),
+          notIncluded,
+          includeGate: f.includeGate,
+          footer: f.footer || undefined,
+          defaultMarkup: project.quote?.markup,
+          // undefined = default Cheil logo from the core, own logo from the prefs, null = no logo (Extras > Einstellungen > Firmendaten).
+          ...(!prefs.company.showLogo ? { logo: null } : prefs.company.logo ? { logo: dataUrlBytes(prefs.company.logo) } : {}),
+        });
       });
-      if (await writeBytesAs(budgetFileName(proj ? projectMaster(base) : { client: f.client.split(/\r?\n/)[0] || "Kunde", project: base.name || lv.meta.lvName || "Projekt" }, new Date()), bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) {
+      if (await writeBytesAs(budgetFileName(projectMaster(project), new Date()), bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) {
         log.info("budget", "Budget exportiert", { layout: f.layout, lvs: lvs.length, positions: lvs.reduce((a, l) => a + positionCount(l), 0), bytes: bytes.length });
         info(t("budget.done"));
       }
     } catch (e) {
       fail(e, "budget", { op: "exportBudget", layout: f.layout });
     }
+  };
+
+  /** Restores a recovery snapshot: LV as unsaved change, project with its sidecar. */
+  const restoreSnapshot = async (snap: RecoverySnapshot) => {
+    if (!(await confirmDiscard())) return;
+    try {
+      if (snap.project) {
+        const project = readAsproj(snap.project.asproj);
+        applyProjectSidecar(project, readSidecar(snap.project.sidecar));
+        const onDisk = isTauri && !!snap.project.path;
+        setProj({ project, path: onDisk ? snap.project.path : null, fileName: snap.project.fileName ?? undefined, files: onDisk ? undefined : new Map(), projDirty: !onDisk });
+      } else setProj(null);
+      if (snap.doc) {
+        const next = applySidecar(readLv(base64ToBytes(snap.doc.aslv)), readSidecar(snap.doc.sidecar));
+        await closeDoc(doc.path);
+        docApi.load(next, { path: isTauri ? snap.doc.path : null, name: snap.doc.name, dirty: true });
+        setSel({ primary: "lv", ids: [] });
+        setCollapsed(new Set());
+      }
+      if (snap.session !== SESSION) await deleteSnapshot(snap.session);
+      setRecoverList((l) => (l ? l.filter((x) => x.session !== snap.session) : l));
+      log.info("recovery", "Wiederhergestellt", { session: snap.session, file: snap.doc?.name, project: snap.project?.fileName, savedAt: snap.savedAt });
+      info(t("rec.restored"));
+    } catch (e) {
+      fail(e, "recovery", { op: "restore", session: snap.session });
+    }
+  };
+
+  const discardSnapshots = async (list: RecoverySnapshot[]) => {
+    for (const x of list) if (x.session !== SESSION) await deleteSnapshot(x.session);
+    log.info("recovery", "Wiederherstellungsstände verworfen", { count: list.length });
+    setRecoverList(null);
   };
 
   const importOffer = async (o: OfferImportResult) => {
@@ -851,6 +1030,7 @@ export default function App() {
       d.quote ??= emptyLvExtras();
       d.quote.nodeMarkups[groupId] = o.markup;
     };
+    await snapshotNow("import");
     try {
       if (o.target.kind === "bidder") {
         if (!lv) return;
@@ -1101,6 +1281,7 @@ export default function App() {
       if (k === "s") { e.preventDefault(); fileSave(e.shiftKey); }
       else if (k === "o") { e.preventDefault(); fileOpen(); }
       else if (k === "n") { e.preventDefault(); fileNew(); }
+      else if (k === "b" && e.shiftKey) { e.preventDefault(); openBudget(); }
       else if (!inField && k === "z") { e.preventDefault(); e.shiftKey ? docApi.redo() : docApi.undo(); }
       else if (!inField && k === "y") { e.preventDefault(); docApi.redo(); }
     };
@@ -1152,7 +1333,7 @@ export default function App() {
   /** Reasons shown in tooltips when an action is grey. */
   const why = {
     doc: t("why.needDoc"), sel: t("why.needSel"), edit: t("why.noEdit"), fmt: t("why.format"), later: t("why.later"),
-    proj: t("why.needProject"), undo: t("why.nothingUndo"), redo: t("why.nothingRedo"), props: t("why.needProps"), view: t("why.needOwnView"),
+    proj: t("why.needProject"), projLv: t("why.needProjectLv"), undo: t("why.nothingUndo"), redo: t("why.nothingRedo"), props: t("why.needProps"), view: t("why.needOwnView"),
   };
   /** First matching reason of [condition, reason] pairs. */
   const off = (...pairs: [boolean, string][]) => { const hit = pairs.find((x) => x[0]); return { disabled: !!hit, reason: hit?.[1] }; };
@@ -1176,7 +1357,7 @@ export default function App() {
         mi("file.partialExcel", () => setDialog("partial"), off([!has, why.doc], noStruct())),
         mi("file.exportExcel", () => setDialog("excelExport"), off([!has, why.doc])),
         mi("file.importOffer", () => setDialog("offer"), off([!can(P, "editStructure") || (has && !canStruct), why.edit])),
-        mi("file.exportBudget", () => setDialog("budget"), off([!has, why.doc])),
+        mi("file.exportBudget", openBudget, { shortcut: "Ctrl+Shift+B", ...off([!has, why.doc], [!lvInProject, why.projLv]) }),
         mi("file.importGaeb", undefined, off([true, why.later])),
         mi("file.exportGaeb", undefined, off([true, why.later])),
         mi("file.print", undefined, off([true, why.later])),
@@ -1299,7 +1480,7 @@ export default function App() {
             <button {...tb("edit.bulk", [!has, why.doc], [!canStruct || !can(P, "bulk"), why.edit])} onClick={() => setDialog("bulk")}><Icon name="bulk" /></button>
             <button {...tb("extras.check", [!has, why.doc])} onClick={() => setDialog("check")}><Icon name="check" /></button>
             <span className="tb-sep" />
-            <button {...tb("file.exportBudget", [!has, why.doc])} onClick={() => setDialog("budget")}><Icon name="budget" /></button>
+            <button {...tb("file.exportBudget", [!has, why.doc], [!lvInProject, why.projLv])} onClick={openBudget}><Icon name="budget" /></button>
             <button {...tb("extras.settings")} onClick={() => setDialog("settings")}><Icon name="gear" /></button>
           </div>
         )}
@@ -1356,6 +1537,7 @@ export default function App() {
           <div className="workspace">
 
             {proj && L.project && (
+              <ErrorBoundary name="panel:project">
               <nav className="project-panel" style={{ width: L.projectWidth }}>
                 <button className="pp-head" title={[t("tip.project.head"), proj.project.description].filter(Boolean).join("\n")} onClick={() => setDialog("projectMaster")} disabled={!canStruct && !can(P, "editMeta")}>
                   <small>{t("project.title")} <span className="pp-edit">✎</span></small>
@@ -1395,6 +1577,7 @@ export default function App() {
                   <b>{formatNumber(proj.project.lvs.reduce((a, r) => a.plus(D(r.net || 0)), D(0)), 2, locale)} {proj.project.currencySymbol}</b>
                 </div>
               </nav>
+              </ErrorBoundary>
             )}
             {proj && L.project && <Splitter dir="x" title={t("view.dragResize")} onDrag={(d) => dragTo("projectWidth", d, 1)} onEnd={endDrag} />}
             {module === "lv" && L.structureTools && (
@@ -1419,10 +1602,11 @@ export default function App() {
                 })}
               </aside>
             )}
-            {module === "bids" && <PriceCheckView lv={lv} onJump={(id) => { setModule("lv"); jumpTo(id); }} />}
-            {module === "comparison" && <PriceComparisonView lv={lv} exportName={() => budgetFileName(exportMaster(), new Date(), "Preisspiegel")} readOnly={doc.readOnly || !canPrices} update={mutate} onError={fail} onInfo={info} />}
+            {module === "bids" && <ErrorBoundary name="module:bids" onReset={() => setModule("lv")}><PriceCheckView lv={lv} onJump={(id) => { setModule("lv"); jumpTo(id); }} /></ErrorBoundary>}
+            {module === "comparison" && <ErrorBoundary name="module:comparison" onReset={() => setModule("lv")}><PriceComparisonView lv={lv} exportName={() => budgetFileName(exportMaster(), new Date(), "Preisspiegel")} readOnly={doc.readOnly || !canPrices} update={mutate} onError={fail} onInfo={info} /></ErrorBoundary>}
             <div className={`main-area dock-${L.propsDock}`} style={module !== "lv" ? { display: "none" } : undefined}>
             <main className="center">
+              <ErrorBoundary name="module:lv" onReset={() => { setSel({ primary: "lv", ids: [] }); setCollapsed(new Set()); }}>
               {totals && (
                 <LvTable
                   lv={lv}
@@ -1445,6 +1629,7 @@ export default function App() {
                   onError={(m) => fail(new Error(m))}
                 />
               )}
+              </ErrorBoundary>
             </main>
 
             {L.props && totals && (
@@ -1453,6 +1638,7 @@ export default function App() {
             )}
             {L.props && totals && (
               <aside className="properties" style={L.propsDock === "right" ? { width: L.propsWidth } : { height: L.propsHeight }}>
+                <ErrorBoundary name="panel:properties" onReset={() => setSel({ primary: "lv", ids: [] })}>
                 <PropertiesPanel
                   lv={lv}
                   totals={totals}
@@ -1467,6 +1653,7 @@ export default function App() {
                   prices={prices!}
                   projectMarkup={proj ? { value: projectMarkup, onChange: (v) => void updateProjectExtras((ex) => { ex.markup = v; }) } : null}
                 />
+                </ErrorBoundary>
               </aside>
             )}
             </div>
@@ -1532,6 +1719,14 @@ export default function App() {
           </div>
         )}
 
+        {busy && (
+          <div className="busy-bg" role="status" aria-live="polite">
+            <div className="busy"><span className="spinner" /> <span>{busy}</span><small className="hint">{t("busy.hint", { s: TASK_TIMEOUT_MS / 1000 })}</small></div>
+          </div>
+        )}
+
+        <ErrorBoundary name={`dialog:${dialog ?? guard?.kind ?? "none"}`} key={dialog ?? guard?.kind ?? "none"} variant="overlay"
+          onReset={() => { setDialog(null); setGuard(null); setRenameLv(null); setImportSrc(null); setWizardInit(undefined); }}>
         {dialog === "check" && lv && <CheckDialog lv={lv} onClose={() => setDialog(null)} onJump={jumpTo} />}
         {dialog === "convert" && lv && (
           <ConvertDialog lv={lv} onClose={() => setDialog(null)} onConvert={(c, rate) => {
@@ -1546,7 +1741,7 @@ export default function App() {
         {dialog === "excelExport" && <ExcelExportDialog onClose={() => setDialog(null)} onExport={exportExcel} />}
         {dialog === "partial" && <PartialImportDialog onClose={() => setDialog(null)} onPick={partialImport} />}
         {dialog === "settings" && <SettingsDialog prefs={prefs} onClose={() => setDialog(null)} onChange={setPrefs} />}
-        {dialog === "budget" && lv && (
+        {dialog === "budget" && lv && proj && (
           <BudgetDialog project={proj?.project ?? null} onClose={() => setDialog(null)} onExport={exportBudget}
             initial={initialBudgetForm(proj?.project ?? null, lv.settings.currency.code, { client: lv.meta.client, creator: lv.meta.author, vat: lv.settings.vatRate, footer: prefs.company.footer })} />
         )}
@@ -1560,7 +1755,27 @@ export default function App() {
             <p className="hint">{t("about.alpha")}</p>
           </Modal>
         )}
-        {dialog === "wizard" && <ProjectWizard defaultCreator={prefs.creator} onClose={() => setDialog(null)} onFinish={createFromWizard} />}
+        {dialog === "wizard" && <ProjectWizard defaultCreator={prefs.creator} initial={wizardInit} onClose={() => { setDialog(null); setWizardInit(undefined); }} onFinish={createFromWizard} />}
+        {guard?.kind === "noProject" && (
+          <Modal title={t("guard.noProject.title")} onClose={() => setGuard(null)}
+            footer={<>
+              <button onClick={() => setGuard(null)} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+              <button className="primary" disabled={!can(P, "editStructure")} title={can(P, "editStructure") ? t("tip.guard.newProject") : `${t("tip.guard.newProject")} ${why.edit}`} onClick={startProjectWithLv}>{t("guard.newProject")}</button>
+            </>}>
+            <p>{t("why.needProjectLv")}</p>
+            <p className="hint">{t("guard.noProject.text")}</p>
+          </Modal>
+        )}
+        {guard?.kind === "master" && (
+          <Modal title={t("guard.master.title")} onClose={() => setGuard(null)}
+            footer={<>
+              <button onClick={() => setGuard(null)} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
+              <button className="primary" title={t("tip.guard.editMaster")} onClick={() => { setGuard(null); setDialog("projectMaster"); }}>{t("guard.editMaster")}</button>
+            </>}>
+            <p>{t("guard.master.text")}</p>
+            <ul>{guard.missing.map((m) => <li key={m}>{t(m === "client" ? "wiz.client" : "wiz.project")}</li>)}</ul>
+          </Modal>
+        )}
         {dialog === "addLv" && proj && (
           <NameDialog title={t("file.addLv")} label={t("wiz.lvName")} initial={`LV ${proj.project.lvs.length + 1}`} hint={t("project.addLvHint")}
             preview={(v) => lvFileName(projectBase(), v)} onClose={() => setDialog(null)} onOk={addLvToOpenProject} />
@@ -1575,6 +1790,28 @@ export default function App() {
             onClose={() => setRenameLv(null)} onOk={(v) => renameProjectLvTo(renameLv.fileName, v)} />
         )}
         {dialog === "projectMaster" && proj && <ProjectMasterDialog initial={projectMaster(proj.project)} onClose={() => setDialog(null)} onSave={saveProjectMaster} />}
+        </ErrorBoundary>
+        {recoverList && !firstRun && (
+          <Modal title={t("rec.title")} onClose={() => setRecoverList(null)} className="mid"
+            footer={<>
+              <button onClick={() => setRecoverList(null)} title={t("tip.rec.later")}>{t("rec.later")}</button>
+              <button onClick={() => void discardSnapshots(recoverList)} title={t("tip.rec.discard")}>{t("rec.discard")}</button>
+            </>}>
+            <p>{t("rec.text")}</p>
+            <div className="rec-list">
+              {recoverList.map((x) => (
+                <div className="rec-row" key={x.session}>
+                  <span>
+                    <b>{x.doc?.name || (x.doc ? t("app.untitled") : x.project?.fileName ?? "-")}</b>
+                    {x.project?.fileName && x.doc && <small> {t("recent.project")}: {x.project.fileName}</small>}
+                    <small className="hint"> {fmtDate(x.savedAt)}{x.doc?.dirty ? ` · ${t("app.unsaved")}` : ""}</small>
+                  </span>
+                  <button className="primary" title={t("tip.rec.restore")} onClick={() => void restoreSnapshot(x)}>{t("rec.restore")}</button>
+                </div>
+              ))}
+            </div>
+          </Modal>
+        )}
         {firstRun && <LanguageDialog initial={prefs.lang} onChoose={(lang) => { setFirstRun(false); setPrefs({ ...prefs, lang }); }} />}
       </div>
     </LayoutContext.Provider>

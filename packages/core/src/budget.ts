@@ -15,7 +15,7 @@
 import ExcelJS from "exceljs";
 import Decimal from "decimal.js";
 import { D } from "./calc";
-import type { Project } from "./legacy/asproj";
+import { createProject, type Project } from "./legacy/asproj";
 import type { Currency, Dec, GroupNode, Lv, LvNode, PositionNode, PriceBasis } from "./model";
 import { computeClientPrices, type ClientPrices } from "./pricing";
 import type { ForeignCurrency } from "./sidecar";
@@ -136,7 +136,7 @@ function plainLong(html: string, max = 300): string {
 }
 
 function lines(text: string, charsPerLine: number): number {
-  return text.split("\n").reduce((s, l) => s + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
+  return String(text ?? "").split("\n").reduce((s, l) => s + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
 }
 
 const thin: Partial<ExcelJS.Border> = { style: "thin" };
@@ -217,37 +217,79 @@ export function buildExcelFooter(company: string | null | undefined, pageCode: s
   return `&L${left}&C${centre}${right}`;
 }
 
-export async function exportBudgetXlsx(project: Project, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions = {}): Promise<Uint8Array> {
+/** Excel's maximum row height in points. Taller rows make Excel repair the file. */
+export const EXCEL_MAX_ROW_PT = 409;
+
+/** Row height in points, clamped to 1..409 (NaN and negative values become the default). */
+export function rowPt(h: number, fallback = LOCAL_PAGE.defaultRowPt): number {
+  if (!Number.isFinite(h) || h <= 0) return fallback;
+  return Math.min(EXCEL_MAX_ROW_PT, h);
+}
+
+/** Placeholders for missing master data, visible in the file so the gap is noticed. */
+const PLACEHOLDER = { en: { project: "(no project)", client: "(no client)" }, de: { project: "(kein Projekt)", client: "(kein Kunde)" } } as const;
+
+/** Decimal from user or file input; empty or broken values give the fallback. */
+function safeDec(v: unknown, fallback: string): Decimal {
+  const s = v === undefined || v === null ? "" : String(v).replace(",", ".").trim();
+  if (!s) return new Decimal(fallback);
   try {
-    return await exportBudgetXlsxInner(project, lvs, layout, opts);
+    const d = new Decimal(s);
+    return d.isFinite() ? d : new Decimal(fallback);
+  } catch {
+    log.warn("budget", "Ungültige Zahl, Standardwert verwendet", { value: s.slice(0, 40), fallback });
+    return new Decimal(fallback);
+  }
+}
+
+/**
+ * Builds the budget .xlsx. project may be null or undefined (single LV without
+ * project): then the master data come from the options and the first LV, and
+ * missing project name or client get a visible placeholder. The desktop app only
+ * offers the export for LVs in a project; this fallback keeps the core safe.
+ */
+export async function exportBudgetXlsx(project: Project | null | undefined, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions = {}): Promise<Uint8Array> {
+  try {
+    if (!Array.isArray(lvs) || !lvs.length) throw new Error("budget.noLv");
+    return await exportBudgetXlsxInner(project ?? null, lvs, layout, opts ?? {});
   } catch (err) {
-    log.error("budget", "Budget-Export fehlgeschlagen", { layout, project: project.name, lvs: lvs.map((l) => l.meta.lvName), ...errorInfo(err) });
+    log.error("budget", "Budget-Export fehlgeschlagen", {
+      layout,
+      project: project?.name ?? null,
+      hasProject: !!project,
+      lvs: Array.isArray(lvs) ? lvs.map((l) => l?.meta?.lvName) : null,
+      ...errorInfo(err),
+    });
     throw err;
   }
 }
 
-async function exportBudgetXlsxInner(project: Project, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions): Promise<Uint8Array> {
+async function exportBudgetXlsxInner(projectIn: Project | null, lvs: Lv[], layout: BudgetLayout, opts: BudgetExportOptions): Promise<Uint8Array> {
+  const first = lvs[0];
+  const project: Project = projectIn ?? createProject({ client: (first?.meta?.client ?? "").split(/\r?\n/)[0], project: first?.meta?.projectName || first?.meta?.lvName || "" });
+  if (!projectIn) log.warn("budget", "Budget ohne Projekt, Stammdaten aus dem LV", { lv: first?.meta?.lvName });
   const pb = project.quote?.budget ?? {};
   const lang: BudgetLanguage = opts.language ?? pb.language ?? "en";
-  const cur = opts.currency ?? lvs[0]?.settings.currency ?? { code: "EUR", symbol: "€", decimals: 2 };
+  const cur = opts.currency ?? first?.settings?.currency ?? { code: "EUR", symbol: "€", decimals: 2 };
   const defaultMarkup = opts.defaultMarkup ?? project.quote?.markup;
   const prices = lvs.map((lv) => computeClientPrices(lv, { basis: opts.basis, defaultMarkup, unitPriceDecimals: cur.decimals }));
+  const ph = PLACEHOLDER[lang] ?? PLACEHOLDER.en;
   const ctx: Ctx = {
     project,
     lvs,
     prices,
-    t: TEXTS[lang],
+    t: TEXTS[lang] ?? TEXTS.en,
     lang,
     cur,
     money: moneyFormat(cur.symbol, cur.decimals),
-    date: opts.date ?? new Date(),
-    projectName: opts.projectName ?? (project.name || lvs[0]?.meta.projectName || ""),
-    client: opts.client ?? pb.client ?? (project.client || lvs[0]?.meta.client || ""),
-    creator: opts.creator ?? pb.creator ?? (project.author || lvs[0]?.meta.author || ""),
+    date: opts.date && !Number.isNaN(opts.date.getTime()) ? opts.date : new Date(),
+    projectName: (opts.projectName ?? (project.name || first?.meta?.projectName || "")).trim() || ph.project,
+    client: (opts.client ?? pb.client ?? (project.client || first?.meta?.client || "")).trim() || ph.client,
+    creator: opts.creator ?? pb.creator ?? (project.author || first?.meta?.author || ""),
     opts: {
       ...opts,
       foreignCurrency: opts.foreignCurrency ?? pb.foreignCurrency,
-      notIncluded: opts.notIncluded ?? pb.notIncluded ?? lvs.flatMap((l) => l.quote?.budget.notIncluded ?? []),
+      notIncluded: opts.notIncluded ?? pb.notIncluded ?? lvs.flatMap((l) => l.quote?.budget?.notIncluded ?? []),
       footer: opts.footer !== undefined ? opts.footer : pb.footer,
     },
   };
@@ -323,35 +365,45 @@ const newHints = (): PageHints => ({ blocks: new Map(), keepWithPrev: new Set(),
  */
 export function paginate(heights: (r: number) => number, lastRow: number, titleRow: number | undefined, hints: PageHints, usable = localUsableHeight()): number[] {
   const breaks: number[] = [];
-  const title = titleRow ? heights(titleRow) : 0;
+  if (!Number.isFinite(lastRow) || lastRow < 1) return breaks;
+  if (!Number.isFinite(usable) || usable <= 0) throw new Error("budget.pageHeight");
+  const h = (r: number) => rowPt(heights(r));
+  const title = titleRow ? h(titleRow) : 0;
   let pageStart = 1;
   let used = 0;
+  // Guard against endless loops: every row is visited once, sum() is bounded by lastRow.
+  const limit = lastRow * 4 + 100;
+  let steps = 0;
   const sum = (a: number, b: number) => {
     let x = 0;
-    for (let i = a; i <= b; i++) x += heights(i);
+    for (let i = a; i <= b; i++) x += h(i);
     return x;
   };
   const breakBefore = (b: number, r: number) => {
+    // A page must make progress: never break at or before the current page start.
+    if (b <= pageStart) b = Math.min(r, pageStart + 1);
+    if (b <= pageStart) return;
+    if (++steps > limit) throw new Error("budget.paginateLoop");
     breaks.push(b - 1);
     pageStart = b;
     used = (titleRow && b > titleRow ? title : 0) + sum(b, r - 1);
   };
   for (let r = 1; r <= lastRow; r++) {
-    const h = heights(r);
+    const rh = h(r);
     if (r > pageStart && hints.forced.has(r)) breakBefore(r, r);
     const end = hints.blocks.get(r);
-    if (end !== undefined && r > pageStart) {
-      const bh = sum(r, end);
+    if (end !== undefined && end >= r && r > pageStart) {
+      const bh = sum(r, Math.min(end, lastRow));
       if (used + bh > usable && bh <= usable - title) breakBefore(r, r);
     }
-    if (used + h > usable && r > pageStart) {
+    if (used + rh > usable && r > pageStart) {
       let b = r;
       while (hints.keepWithPrev.has(b) && b - 1 > pageStart) b--;
       // Do not split a keep block that started on this page: move the whole block.
       for (const [s, e] of hints.blocks) if (s > pageStart && s < b && b <= e) b = s;
       breakBefore(b, r);
     }
-    used += h;
+    used += rh;
   }
   return breaks;
 }
@@ -359,7 +411,7 @@ export function paginate(heights: (r: number) => number, lastRow: number, titleR
 function localPage(ws: Ws, ctx: Ctx, lastRow: number, titleRow?: number, hints: PageHints = newHints()): void {
   LOCAL_WIDTHS.forEach((w, i) => (ws.getColumn(i + 1).width = w));
   ws.views = [{ showGridLines: false }];
-  for (let r = 1; r <= lastRow; r++) if (!ws.getRow(r).height) ws.getRow(r).height = LOCAL_PAGE.defaultRowPt;
+  for (let r = 1; r <= lastRow; r++) ws.getRow(r).height = rowPt(ws.getRow(r).height);
   ws.properties.defaultRowHeight = LOCAL_PAGE.defaultRowPt;
   ws.pageSetup = {
     paperSize: 9,
@@ -442,7 +494,11 @@ function buildLocalLvSheet(wb: ExcelJS.Workbook, ctx: Ctx, lv: Lv, prices: Clien
   const groupsOut: { title: string; value: Decimal }[] = [];
 
   const position = (p: PositionNode, posRows: number[]): { cell: string; value: Decimal } | null => {
-    const cp = prices.positions.get(p.id)!;
+    const cp = prices.positions.get(p.id);
+    if (!cp) {
+      log.warn("budget", "Position ohne Preisberechnung ausgelassen", { oz: p.oz });
+      return null;
+    }
     const f8 = { name: AN, size: 8 };
     ws.mergeCells(`A${r}:B${r}`);
     ws.mergeCells(`C${r}:G${r}`);
@@ -471,7 +527,7 @@ function buildLocalLvSheet(wb: ExcelJS.Workbook, ctx: Ctx, lv: Lv, prices: Clien
     ws.getCell(`A${r}`).alignment = { horizontal: "left", vertical: "top" };
     ws.getCell(`C${r}`).alignment = { horizontal: "left", vertical: "top", wrapText: true };
     ws.getCell(`H${r}`).numFmt = "#,##0.###";
-    ws.getRow(r).height = Math.max(13.5, lines(p.shortText, DESC_CHARS) * LINE_PT + 3);
+    ws.getRow(r).height = rowPt(Math.max(13.5, lines(p.shortText ?? "", DESC_CHARS) * LINE_PT + 3));
     posRows.push(r);
     r++;
     return out;
@@ -587,7 +643,7 @@ function buildLocal(wb: ExcelJS.Workbook, ctx: Ctx): void {
   });
   r++;
   const net = sheets.reduce((s, x) => s.plus(x.grand), new Decimal(0));
-  const vatRate = D(ctx.opts.vatRate ?? ctx.project.vatRate ?? ctx.lvs[0]?.settings.vatRate ?? "19");
+  const vatRate = safeDec(ctx.opts.vatRate || ctx.project.vatRate || ctx.lvs[0]?.settings?.vatRate, "19");
   const vat = net.mul(vatRate).div(100).toDecimalPlaces(ctx.cur.decimals);
   const hints = newHints();
   hints.blocks.set(r, r + 2);
@@ -634,7 +690,7 @@ function buildGate(wb: ExcelJS.Workbook, ctx: Ctx, sheets: LvSheetResult[], vatR
       style(cell, { font: { name: AN, size: 10 }, border: allBorders, align: { horizontal: c === 2 ? "left" : "center", vertical: "middle", wrapText: c === 2 } });
       if (c >= 4) cell.numFmt = money;
     }
-    row.height = Math.max(20, lines(desc, 60) * 13);
+    row.height = rowPt(Math.max(20, lines(desc, 60) * 13));
     r++;
   });
   const net = sheets.reduce((s, x) => s.plus(x.grand), new Decimal(0));
@@ -720,13 +776,13 @@ function buildSections(ctx: Ctx): Section[] {
 }
 
 function remarkOf(ctx: Ctx, it: Item): string {
-  return ctx.lvs[it.lvIndex].quote?.budget.remarks?.[it.p.id] ?? "";
+  return ctx.lvs[it.lvIndex].quote?.budget?.remarks?.[it.p.id] ?? "";
 }
 
 function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
   const { t, money } = ctx;
   const fc = ctx.opts.foreignCurrency;
-  const rate = fc ? D(fc.rate) : new Decimal(1);
+  const rate = fc ? safeDec(fc.rate, "1") : new Decimal(1);
   const fSym = fc ? fc.symbol || fc.code : ctx.cur.symbol;
   const fMoney = moneyFormat(fSym, 2);
   const sections = buildSections(ctx);
@@ -734,7 +790,7 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
   const ovName = names(`${t.estimateDetail} (${t.overview})`);
   const ov = wb.addWorksheet(ovName);
   const rateCell = `${ref(ovName)}$E$5`;
-  const cp = (it: Item) => ctx.prices[it.lvIndex].positions.get(it.p.id)!;
+  const cp = (it: Item) => ctx.prices[it.lvIndex]?.positions.get(it.p.id);
   const conv = (v: Decimal) => num(v.mul(rate));
   let hasOptional = false;
   const totals: { sheet: string; row: number; value: Decimal; optional: number }[] = [];
@@ -768,6 +824,7 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
       let tySum = new Decimal(0);
       for (const it of ty.items) {
         const x = cp(it);
+        if (!x) continue;
         const row = ws.getRow(rr);
         const details = plainLong(it.p.longText, 400);
         row.getCell(2).value = it.p.shortText;
@@ -796,7 +853,7 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
           if (c === 6 || c === 7) cell.numFmt = money;
           if (c === 8) cell.numFmt = fMoney;
         }
-        row.height = Math.max(25.05, Math.max(lines(details, 75), lines(it.p.shortText, 30), lines(remark, 50)) * 13);
+        row.height = rowPt(Math.max(25.05, Math.max(lines(details, 75), lines(it.p.shortText ?? "", 30), lines(remark, 50)) * 13));
         rr++;
       }
       const last = rr - 1;
@@ -881,7 +938,7 @@ function buildInternational(wb: ExcelJS.Workbook, ctx: Ctx): void {
       if (c === 4) cell.numFmt = money;
       if (c === 5) cell.numFmt = fMoney;
     }
-    row.height = Math.max(19.95, Math.max(lines(desc, 62), lines(s.title, 38), lines(remark, 40)) * 15);
+    row.height = rowPt(Math.max(19.95, Math.max(lines(desc, 62), lines(s.title ?? "", 38), lines(remark, 40)) * 15));
     grand = grand.plus(tot.value);
     r++;
   }
