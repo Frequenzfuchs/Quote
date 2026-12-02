@@ -1,11 +1,11 @@
 [package]
-name = "quote"
+name = "quote-app"
 version = "0.1.0"
 description = "Quote"
 edition = "2021"
 
 [lib]
-name = "quote_lib"
+name = "quote_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
