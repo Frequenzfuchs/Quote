@@ -350,3 +350,25 @@ input::placeholder, textarea::placeholder { color: #9aa49e; font-style: italic; 
 .sev-info { background: #eef1ee; color: var(--muted); }
 .pc-counts { display: flex; gap: 8px; align-items: center; }
 .dlg-tabs { margin-bottom: 12px; }
+
+/* AI offer import */
+.ai-step { margin: 8px 0 4px; font-size: 13px; }
+.ai-intro { margin: 0 0 6px; font-size: 12px; color: #444; }
+.ai-prompt-bar { display: flex; gap: 10px; align-items: end; margin-bottom: 6px; }
+.ai-prompt { width: 100%; height: 150px; font: 11px/1.4 ui-monospace, Consolas, monospace; background: #fafafa; }
+.offer-raw div { cursor: pointer; }
+.offer-raw div.err { background: #fde2e2; }
+.offer-raw div.warnl { background: #fff4d6; }
+.offer-raw div.excl { text-decoration: line-through; color: #999; }
+.offer-head.ai { grid-template-columns: 2fr 1fr 1fr 70px; }
+.tag-opt { margin-left: 6px; font-size: 10px; padding: 0 4px; border-radius: 3px; background: #e8eaf6; color: #3949ab; }
+.offer-items td.paren { color: #888; }
+.ai-issues { max-height: 150px; overflow: auto; border: 1px solid rgba(0,0,0,.12); border-radius: 4px; font-size: 12px; padding: 4px 6px; }
+.ai-issues table { border-collapse: collapse; width: 100%; }
+.ai-issues th { text-align: left; font-weight: 600; padding: 2px 4px; }
+.ai-issues td { padding: 2px 4px; border-top: 1px solid rgba(0,0,0,.06); }
+.ai-issues tr.err td:first-child { border-left: 3px solid #c62828; }
+.ai-issues tr.warnl td:first-child { border-left: 3px solid #e09b00; }
+.ai-issue-btns { white-space: nowrap; text-align: right; }
+.ai-issue-btns button { font-size: 11px; padding: 1px 6px; margin-left: 4px; }
+.toast-link { margin-left: 12px; background: rgba(255,255,255,.2); color: #fff; border: 1px solid rgba(255,255,255,.5); border-radius: 4px; padding: 2px 8px; cursor: pointer; }

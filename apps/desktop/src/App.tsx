@@ -5,7 +5,7 @@ import {
   aslvCodec, isAsproj, normalizeForAslv, readAsproj, updateProjectLv, writeAsproj, type Project,
   partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, splitShares, StructureError, suggestOz, walk,
   type Id, type Lv, type LvNode, type TextKind,
-  addOfferToLv, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
+  walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
   emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, sidecarName, writeSidecar,
   type ForeignCurrency, type ProjectExtras,
 } from "@ava/core";
@@ -14,11 +14,14 @@ import { can, formatSupports, loadPrefs, savePrefs, touchRecent, type Prefs, typ
 import { clamp, defaultLayout, LayoutContext, normalizeLayout, presetViews, type Layout, type LayoutApi } from "./layout";
 import { unzipSync } from "fflate";
 import {
-  appInfo, baseName, type OpenedBytes, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes,
+  appInfo, baseName, type OpenedBytes, closeDoc, confirmDialog, dirOf, isTauri, joinPath, openBytesAt, pickAndOpenBytes, pickAndReadBytes, logOpenDir, logExportBundle,
   saveDocBytes, saveTextAt, writeBytesAs, readBytesAt, writeBytesAt, downloadFile,
 } from "./platform";
 import { BudgetDialog, initialBudgetForm, type BudgetForm } from "./components/BudgetDialog";
 import { OfferImportDialog, type OfferImportResult } from "./components/OfferImportDialog";
+
+/** Number of positions in an LV, for log entries. */
+const positionCount = (l: Lv) => { let n = 0; walkNodes(l.nodes, (x) => { if (x.type === "position") n++; }); return n; };
 import { useDocument, type Selection } from "./store";
 import { LvTable } from "./components/LvTable";
 import { Icon } from "./components/Icon";
@@ -188,9 +191,21 @@ export default function App() {
   }, [doc.dirty]);
 
   const info = (msg: string) => setToast({ msg, kind: "info" });
-  const fail = (e: unknown) => {
+  /** Shows the error and writes it to the log with area and file name. */
+  const fail = (e: unknown, area = "ui", context: Record<string, unknown> = {}) => {
     const raw = e instanceof Error ? e.message : String(e);
+    log.error(area, t(raw), { file: doc.name || undefined, ...context, ...errorInfo(e) });
     setToast({ msg: t(raw), kind: "error" });
+  };
+  const openLogDir = () => logOpenDir().catch((e) => setToast({ msg: String(e), kind: "error" }));
+  const exportLogs = async () => {
+    try {
+      const d = new Date();
+      const n = await logExportBundle(`wonga-logs-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.zip`);
+      if (n !== null) info(t("log.exported", { n }));
+    } catch (e) {
+      fail(e, "app", { op: "log_export_bundle" });
+    }
   };
 
   /** Run a mutation and show structure errors as message. */
@@ -238,7 +253,7 @@ export default function App() {
       const r = await openBytesAt(joinPath(dirOf(proj.path), fileName));
       await loadLvBytes(r.bytes, { path: r.path, name: r.name, readOnly: r.readOnly, lockedBy: r.lockedBy }, await readBytesAt(sidecarName(r.path)));
     } catch (e) {
-      fail(e);
+      fail(e, "file", { op: "openProjectLv", lv: fileName });
     }
   };
 
@@ -264,8 +279,9 @@ export default function App() {
       const r = await pickAndOpenBytes(DOC_FILTERS);
       if (!r) return;
       await openOpened(r);
+      log.info("file", "Datei geöffnet", { file: r.name });
     } catch (e) {
-      fail(e);
+      fail(e, "file", { op: "open" });
     }
   };
 
@@ -280,7 +296,7 @@ export default function App() {
       if (await confirmDialog(t("recent.missing", { path: e.path }))) setRecent(prefs.recent.filter((x) => x.path !== e.path));
       return;
     }
-    try { await openOpened(r); } catch (err) { fail(err); }
+    try { await openOpened(r); } catch (err) { fail(err, "file", { op: "openRecent", path: e.path }); }
   };
 
   /** Shared open logic for a picked or recent file (zip, project or LV). */
@@ -329,9 +345,10 @@ export default function App() {
         setProj({ ...proj, project, sidecarDirty: false });
         if (proj.path) await saveTextAt(proj.path, writeAsproj(project));
       }
+      log.info("file", "LV gespeichert", { file: name, positions: positionCount(lv), net: totals?.net?.toString() });
       info(t("app.saved"));
     } catch (e) {
-      fail(e);
+      fail(e, "file", { op: "save", path: doc.path });
     }
   };
 
@@ -389,9 +406,10 @@ export default function App() {
       const next = importLvFromExcel(f.bytes, lv ?? undefined);
       if (lv) next.meta = { ...lv.meta };
       reportNormalized(normalizeForAslv(next));
+      log.info("excel", "Excel importiert", { file: f.name, positions: positionCount(next) });
       await startDoc(next, { name: "" });
     } catch (e) {
-      fail(e);
+      fail(e, "excel", { op: "importExcel" });
     }
   };
 
@@ -403,10 +421,11 @@ export default function App() {
       let result = { updated: 0, unmatched: [] as string[] };
       let removed: string[] = [];
       mutate((d) => { result = partialImportFromExcel(d, f.bytes, fields); removed = normalizeForAslv(d); });
+      log.info("excel", "Teilimport Excel", { file: f.name, updated: result.updated, unmatched: result.unmatched.length });
       info(t("dlg.partialDone", { n: result.updated, m: result.unmatched.length }));
       reportNormalized(removed);
     } catch (e) {
-      fail(e);
+      fail(e, "excel", { op: "partialImport" });
     }
   };
 
@@ -415,9 +434,11 @@ export default function App() {
     if (!lv) return;
     try {
       const bytes = exportLvToExcel(lv, o);
-      await writeBytesAs(`${lv.meta.lvName || "LV"}.${o.format}`, bytes, [{ name: o.format.toUpperCase(), extensions: [o.format] }]);
+      if (await writeBytesAs(`${lv.meta.lvName || "LV"}.${o.format}`, bytes, [{ name: o.format.toUpperCase(), extensions: [o.format] }])) {
+        log.info("excel", "Excel exportiert", { format: o.format, positions: positionCount(lv), bytes: bytes.length });
+      }
     } catch (e) {
-      fail(e);
+      fail(e, "excel", { op: "exportExcel" });
     }
   };
 
@@ -490,36 +511,58 @@ export default function App() {
         ...(prefs.company.showLogo ? {} : { logo: null }),
       });
       const name = safeName(base.name || lv.meta.lvName || "Budget");
-      if (await writeBytesAs(`${name}_Budget_${f.layout === "local" ? "lokal" : "international"}.xlsx`, bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) info(t("budget.done"));
+      if (await writeBytesAs(`${name}_Budget_${f.layout === "local" ? "lokal" : "international"}.xlsx`, bytes, [{ name: "Excel", extensions: ["xlsx"] }], XLSX_MIME)) {
+        log.info("budget", "Budget exportiert", { layout: f.layout, lvs: lvs.length, positions: lvs.reduce((a, l) => a + positionCount(l), 0), bytes: bytes.length });
+        info(t("budget.done"));
+      }
     } catch (e) {
-      fail(e);
+      fail(e, "budget", { op: "exportBudget", layout: f.layout });
     }
   };
 
   const importOffer = async (o: OfferImportResult) => {
     setDialog(null);
-    const opts = { source: o.source, file: o.file };
+    const opts = { excludedLines: o.excludedLines };
+    const n = o.csv.items.filter((x) => !o.excludedLines.includes(x.line)).length;
+    const stats = { supplier: o.csv.meta.supplier, offerNo: o.csv.meta.offerNo, items: n, computedNet: o.csv.computedNet, offerNet: o.csv.meta.net ?? o.csv.total, excluded: o.excludedLines.length, target: o.target.kind };
     const tagMarkup = (d: Lv, groupId: Id) => {
       if (o.markup === undefined) return;
       d.wonga ??= emptyLvExtras();
       d.wonga.nodeMarkups[groupId] = o.markup;
     };
     try {
+      if (o.target.kind === "bidder") {
+        if (!lv) return;
+        const tg = o.target;
+        let applied = 0;
+        let unmatched = 0;
+        mutate((d) => {
+          const id = tg.bidderId ?? addBidder(d, tg.newName || o.csv.meta.supplier || "Bieter").id;
+          const m = bidderPricesFromOfferCsv(d, o.csv, { excludedLines: o.excludedLines });
+          unmatched = m.unmatchedLines.length;
+          applied = applyBidderPrices(d, id, m.prices, { overwrite: true });
+        });
+        log.info("offer-csv", "Angebot als Bieterpreise importiert", { ...stats, applied, unmatched });
+        info(t("aiOffer.bidderDone", { n: applied, m: unmatched }));
+        return;
+      }
       if (o.target.kind === "current") {
         if (!lv) return;
         let gid: Id | null = null;
+        const parentId = o.target.parentId;
         mutate((d) => {
-          const g = addOfferToLv(d, o.result, { ...opts, parentId: o.target.kind === "current" ? o.target.parentId : undefined });
+          const g = addOfferCsvToLv(d, o.csv, { ...opts, parentId });
           tagMarkup(d, g.id);
           gid = g.id;
         });
         if (gid) jumpTo(gid);
-        info(t("offer.done", { n: o.result.items.filter((x) => !x.isHeading).length }));
+        log.info("offer-csv", "Angebot importiert", stats);
+        info(t("offer.done", { n }));
         return;
       }
       if (!(await confirmDiscard())) return;
       const next = applySidecar(createLv({ meta: { ...createLv().meta, lvName: o.target.name, projectName: proj?.project.name ?? "", client: proj?.project.client ?? "" } }), null);
-      const g = addOfferToLv(next, o.result, opts);
+      const g = addOfferCsvToLv(next, o.csv, opts);
       tagMarkup(next, g.id);
       reportNormalized(normalizeForAslv(next));
       let fileName = `${safeName(o.target.name) || "Angebot"}.aslv`;
@@ -545,9 +588,10 @@ export default function App() {
       }
       setSel({ primary: g.id, ids: [g.id] });
       setCollapsed(new Set());
-      info(t("offer.done", { n: o.result.items.filter((x) => !x.isHeading).length }));
+      log.info("offer-csv", "Angebot als neues LV importiert", { ...stats, fileName });
+      info(t("offer.done", { n }));
     } catch (e) {
-      fail(e);
+      fail(e, "offer-csv", { op: "importOffer", target: o.target.kind, supplier: o.csv.meta.supplier });
     }
   };
 
@@ -853,7 +897,15 @@ export default function App() {
         mi("extras.settings", () => setDialog("settings")),
       ],
     },
-    { label: t("menu.help"), title: t("tip.menu.help"), items: [mi("help.about", () => setDialog("about"))] },
+    {
+      label: t("menu.help"), title: t("tip.menu.help"),
+      items: [
+        mi("help.logDir", openLogDir, off([!isTauri, t("why.desktopOnly")])),
+        mi("help.logExport", exportLogs, off([!isTauri, t("why.desktopOnly")])),
+        "sep",
+        mi("help.about", () => setDialog("about")),
+      ],
+    },
   ];
 
   /** Toolbar button props: tooltip with the reason when grey. */
@@ -1083,7 +1135,12 @@ export default function App() {
           )}
         </footer>
 
-        {toast && <div className={`toast ${toast.kind}`} onClick={() => setToast(null)}>{toast.msg}</div>}
+        {toast && (
+          <div className={`toast ${toast.kind}`} onClick={() => setToast(null)}>
+            {toast.msg}
+            {toast.kind === "error" && isTauri && <button className="toast-link" title={t("tip.help.logDir")} onClick={(e) => { e.stopPropagation(); void openLogDir(); }}>{t("log.open")}</button>}
+          </div>
+        )}
 
         {dialog === "check" && lv && <CheckDialog lv={lv} onClose={() => setDialog(null)} onJump={jumpTo} />}
         {dialog === "convert" && lv && (
@@ -1104,7 +1161,7 @@ export default function App() {
             initial={initialBudgetForm(proj?.project ?? null, lv.settings.currency.code, { client: lv.meta.client, creator: lv.meta.author, vat: lv.settings.vatRate, footer: prefs.company.footer })} />
         )}
         {dialog === "offer" && (
-          <OfferImportDialog lv={doc.readOnly ? null : lv} project={proj?.project ?? null} onClose={() => setDialog(null)} onImport={importOffer} onError={fail} />
+          <OfferImportDialog lv={doc.readOnly ? null : lv} project={proj?.project ?? null} onClose={() => setDialog(null)} onImport={importOffer} />
         )}
         {dialog === "about" && (
           <Modal title={t("help.about")} onClose={() => setDialog(null)}>

@@ -181,3 +181,33 @@ export function downloadFile(name: string, data: string | Uint8Array, mime = "ap
 
 /** Pick any file and return name, bytes (Tauri and browser). Alias with a clearer name. */
 export const pickFile = pickAndReadBytes;
+
+/* ---------- logging (see docs/LOGGING.md) ---------- */
+
+/** Routes core log entries to the Rust log file (desktop) and the console. Installs global error handlers. */
+export function installLogging(setLogSink: (fn: (e: { level: string; area: string; message: string; context?: Record<string, unknown> }) => void) => unknown, log: { error: (area: string, message: string, context?: Record<string, unknown>) => void }): void {
+  setLogSink((e) => {
+    const out = e.level === "error" ? console.error : e.level === "warn" ? console.warn : console.log;
+    out(`[${e.area}] ${e.message}`, e.context ?? "");
+    if (isTauri) invoke("log_write", { level: e.level, area: e.area, message: e.message, context: e.context ?? null }).catch(() => undefined);
+  });
+  window.addEventListener("error", (ev) => {
+    log.error("ui", "Unbehandelter Fehler", { message: String(ev.message), file: ev.filename, line: ev.lineno, col: ev.colno, stack: ev.error instanceof Error ? ev.error.stack : undefined });
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    const r = ev.reason;
+    log.error("ui", "Unbehandelte Promise-Ablehnung", { message: r instanceof Error ? r.message : String(r), stack: r instanceof Error ? r.stack : undefined });
+  });
+}
+
+export async function logOpenDir(): Promise<void> {
+  if (isTauri) await invoke("log_open_dir");
+}
+
+/** Asks for a target .zip and writes the log bundle. Returns the number of files, or null if cancelled. */
+export async function logExportBundle(suggested: string): Promise<number | null> {
+  if (!isTauri) return null;
+  const path = await saveDialog({ defaultPath: suggested, filters: [{ name: "Zip", extensions: ["zip"] }] });
+  if (!path) return null;
+  return await invoke<number>("log_export_bundle", { targetPath: path });
+}

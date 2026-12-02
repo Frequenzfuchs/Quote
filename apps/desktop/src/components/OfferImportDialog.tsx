@@ -1,113 +1,96 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  D, formatNumber, parseDecimalInput, parseOfferText, walk, type Id, type Lv, type OfferItem, type OfferParseResult, type Project,
+  bidderPricesFromOfferCsv, buildOfferPrompt, D, formatNumber, parseDecimalInput, parseOfferCsv,
+  type Id, type Lv, type OfferCsvIssue, type OfferCsvResult, type Project,
 } from "@ava/core";
 import { useI18n } from "../i18n";
-import { pickFile } from "../platform";
-import { extractPdfText } from "../pdfText";
 import { Modal } from "./Dialogs";
 
-/** Editable copy of one parsed item. Numbers are kept as typed text. */
-interface Row {
-  on: boolean;
-  item: OfferItem;
-  oz: string;
-  shortText: string;
-  qty: string;
-  unit: string;
-  unitPrice: string;
-  total: string;
-}
-
-export type OfferTarget = { kind: "current"; parentId?: Id } | { kind: "newLv"; name: string };
+export type OfferTarget =
+  | { kind: "current"; parentId?: Id }
+  | { kind: "newLv"; name: string }
+  | { kind: "bidder"; bidderId?: Id; newName?: string };
 
 export interface OfferImportResult {
-  result: OfferParseResult;
+  csv: OfferCsvResult;
+  excludedLines: number[];
   target: OfferTarget;
   markup?: string;
-  source: "pdf" | "text";
-  file?: string;
 }
 
-const OFFER_FILTERS = [{ name: "PDF / Text", extensions: ["pdf", "txt", "csv"] }];
+type TargetKind = OfferTarget["kind"];
 
-export function OfferImportDialog({ lv, project, onClose, onImport, onError }: {
+export function OfferImportDialog({ lv, project, onClose, onImport }: {
   lv: Lv | null;
   project: Project | null;
   onClose: () => void;
   onImport: (r: OfferImportResult) => void;
-  onError: (e: unknown) => void;
+  onError?: (e: unknown) => void;
 }) {
   const { t, locale } = useI18n();
-  const [stage, setStage] = useState<"source" | "review">("source");
-  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<"input" | "review">("input");
+  const [promptLang, setPromptLang] = useState<"de" | "en">(locale.startsWith("de") ? "de" : "en");
+  const [copied, setCopied] = useState(false);
   const [paste, setPaste] = useState("");
-  const [raw, setRaw] = useState("");
-  const [source, setSource] = useState<"pdf" | "text">("text");
-  const [file, setFile] = useState<string | undefined>();
-  const [parsed, setParsed] = useState<OfferParseResult | null>(null);
-  const [rows, setRows] = useState<Row[]>([]);
-  const [meta, setMeta] = useState({ supplier: "", offerNo: "", date: "" });
+  const [csvText, setCsvText] = useState("");
+  const [excluded, setExcluded] = useState<number[]>([]);
+  const [ignored, setIgnored] = useState<Set<string>>(new Set());
+  const [meta, setMeta] = useState({ supplier: "", offerNo: "", date: "", currency: "" });
   const [hot, setHot] = useState<number | null>(null);
   const [markup, setMarkup] = useState("");
-  const [targetKind, setTargetKind] = useState<"current" | "newLv">(lv ? "current" : "newLv");
-  const [parentId, setParentId] = useState<string>("");
+  const [targetKind, setTargetKind] = useState<TargetKind>(lv ? "current" : "newLv");
+  const [parentId, setParentId] = useState("");
   const [newName, setNewName] = useState("");
+  const [bidderId, setBidderId] = useState("__new");
+  const [bidderName, setBidderName] = useState("");
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const rawRef = useRef<HTMLDivElement>(null);
 
-  const fmt = (v: string | undefined, dec: number) => (v === undefined || v === "" ? "" : formatNumber(v, dec, locale));
+  const prompt = useMemo(() => buildOfferPrompt(promptLang), [promptLang]);
+  const fmt = (v: string | undefined, dec = 2) => (v === undefined || v === "" ? "" : formatNumber(v, dec, locale));
 
-  const analyse = (text: string, src: "pdf" | "text", name?: string) => {
-    const r = parseOfferText(text);
-    setRaw(text);
-    setSource(src);
-    setFile(name);
-    setParsed(r);
-    setMeta({ supplier: r.supplier ?? "", offerNo: r.offerNo ?? "", date: r.date ?? "" });
-    setNewName([r.supplier, r.offerNo].filter(Boolean).join(" ") || name?.replace(/\.[^.]+$/, "") || t("offer.newLvDefault"));
-    setRows(r.items.map((it) => ({
-      on: true, item: it, oz: it.oz ?? "", shortText: it.shortText, qty: fmt(it.qty, 3), unit: it.unit ?? "",
-      unitPrice: fmt(it.unitPrice, 2), total: fmt(it.total, 2),
-    })));
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      const el = promptRef.current;
+      el?.focus();
+      el?.select();
+      try { document.execCommand("copy"); } catch { /* text stays selected for Ctrl+C */ }
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  const check = () => {
+    const r = parseOfferCsv(paste);
+    setCsvText(paste);
+    setExcluded([]);
+    setIgnored(new Set());
+    setMeta({ supplier: r.meta.supplier ?? "", offerNo: r.meta.offerNo ?? "", date: r.meta.date ?? "", currency: r.meta.currency ?? "" });
+    setNewName([r.meta.supplier, r.meta.offerNo].filter(Boolean).join(" ") || t("offer.newLvDefault"));
+    setBidderName(r.meta.supplier ?? "");
+    setHot(null);
     setStage("review");
   };
 
-  const pick = async () => {
-    try {
-      const f = await pickFile(OFFER_FILTERS);
-      if (!f) return;
-      setBusy(true);
-      const isPdf = /\.pdf$/i.test(f.name) || (f.bytes[0] === 0x25 && f.bytes[1] === 0x50);
-      const text = isPdf ? await extractPdfText(f.bytes) : new TextDecoder().decode(f.bytes);
-      if (!text.trim()) throw new Error("offer.emptyText");
-      analyse(text, isPdf ? "pdf" : "text", f.name);
-    } catch (e) {
-      onError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const result = useMemo(() => (csvText ? parseOfferCsv(csvText, { excludedLines: excluded }) : null), [csvText, excluded]);
+  const exSet = useMemo(() => new Set(excluded), [excluded]);
+  const lines = useMemo(() => (result ? result.text.split("\n") : []), [result]);
+  const openIssues = (result?.issues ?? []).filter((i) => !ignored.has(i.id) && !exSet.has(i.line));
+  const blocking = openIssues.filter((i) => i.severity === "error");
+  const lineClass = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const i of openIssues) if (i.line > 0 && m.get(i.line) !== "err") m.set(i.line, i.severity === "error" ? "err" : "warnl");
+    return m;
+  }, [openIssues]);
 
-  const lines = useMemo(() => raw.split(/\r?\n/), [raw]);
-  const hit = useMemo(() => {
-    const s = new Set<number>();
-    rows.forEach((r) => { if (r.on) for (let i = r.item.sourceLines[0]; i <= r.item.sourceLines[1]; i++) s.add(i); });
-    return s;
-  }, [rows]);
-  const hotLines = hot === null ? null : rows[hot]?.item.sourceLines;
   useEffect(() => {
-    if (!hotLines) return;
-    rawRef.current?.querySelector(`[data-ln="${hotLines[0]}"]`)?.scrollIntoView({ block: "center" });
-  }, [hotLines]);
+    if (hot) rawRef.current?.querySelector(`[data-ln="${hot}"]`)?.scrollIntoView({ block: "center" });
+  }, [hot]);
 
-  const num = (s: string) => (s.trim() === "" ? undefined : parseDecimalInput(s) ?? undefined);
-  const sum = rows.reduce((a, r) => {
-    if (!r.on || r.item.isHeading || r.item.optional) return a;
-    const tot = num(r.total) ?? (num(r.qty) && num(r.unitPrice) ? D(num(r.qty)!).mul(D(num(r.unitPrice)!)).toDecimalPlaces(2).toString() : undefined);
-    return tot ? a.plus(D(tot)) : a;
-  }, D(0));
-  const net = parsed?.totals.net;
-  const sumOk = net === undefined || sum.minus(D(net)).abs().lte(0.05);
+  const toggleLine = (line: number, off: boolean) => setExcluded((ex) => (off ? [...new Set([...ex, line])] : ex.filter((x) => x !== line)));
+  const ignore = (i: OfferCsvIssue) => setIgnored((s) => new Set(s).add(i.id));
 
   const groups = useMemo(() => {
     const out: { id: Id; label: string; ok: boolean }[] = [];
@@ -120,128 +103,183 @@ export function OfferImportDialog({ lv, project, onClose, onImport, onError }: {
       }
     };
     visit(lv.nodes, 0);
-    void walk;
     return out;
   }, [lv]);
 
-  const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
-  const badNumber = rows.some((r) => r.on && [r.qty, r.unitPrice, r.total].some((x) => x.trim() !== "" && parseDecimalInput(x) === null));
-  const anyOn = rows.some((r) => r.on && !r.item.isHeading);
+  const match = useMemo(() => (lv && result && targetKind === "bidder" ? bidderPricesFromOfferCsv(lv, result, { excludedLines: excluded }) : null), [lv, result, targetKind, excluded]);
+
+  const rows = useMemo(() => {
+    if (!result) return [];
+    const out: ({ kind: "group"; line: number; oz?: string; title: string; subtotal?: string; computed: string } | { kind: "item"; it: OfferCsvResult["items"][number] })[] = [];
+    for (const g of result.groups) out.push({ kind: "group", line: g.line, oz: g.oz, title: g.title, subtotal: g.subtotal, computed: g.computed });
+    for (const it of result.items) out.push({ kind: "item", it });
+    return out.sort((a, b) => (a.kind === "group" ? a.line : a.it.line) - (b.kind === "group" ? b.line : b.it.line));
+  }, [result]);
+
+  const itemCount = result ? result.items.filter((i) => !exSet.has(i.line)).length : 0;
+  const net = result?.meta.net ?? result?.total;
+  const sumOk = !result || net === undefined || D(result.computedNet).minus(D(net)).abs().lte(0.01);
   const markupOk = markup.trim() === "" || parseDecimalInput(markup) !== null;
-  const canImport = anyOn && !badNumber && markupOk && (targetKind === "current" ? !!lv : !!newName.trim());
+  const targetOk = targetKind === "current" ? !!lv : targetKind === "newLv" ? !!newName.trim() : !!lv && (bidderId !== "__new" || !!bidderName.trim());
+  const canImport = !!result && itemCount > 0 && blocking.length === 0 && markupOk && targetOk;
+  const importWhy = !result ? "" : blocking.length ? t("aiOffer.why.blocking", { n: blocking.length }) : itemCount === 0 ? t("offer.noItems") : !targetOk ? t("aiOffer.why.target") : !markupOk ? t("aiOffer.why.markup") : "";
 
   const doImport = () => {
-    if (!parsed) return;
-    const items: OfferItem[] = rows.filter((r) => r.on).map((r) => ({
-      ...r.item,
-      oz: r.oz.trim() || undefined,
-      shortText: r.shortText,
-      qty: num(r.qty),
-      unit: r.unit.trim() || undefined,
-      unitPrice: num(r.unitPrice) ?? (num(r.total) && num(r.qty) && !D(num(r.qty)!).isZero() ? D(num(r.total)!).div(D(num(r.qty)!)).toDecimalPlaces(2).toString() : undefined),
-      total: num(r.total),
-    }));
-    const result: OfferParseResult = { ...parsed, supplier: meta.supplier.trim() || undefined, offerNo: meta.offerNo.trim() || undefined, date: meta.date.trim() || undefined, items };
-    onImport({
-      result,
-      target: targetKind === "current" ? { kind: "current", parentId: parentId || undefined } : { kind: "newLv", name: newName.trim() },
-      markup: markup.trim() === "" ? undefined : parseDecimalInput(markup)!,
-      source,
-      file,
-    });
+    if (!result) return;
+    const csv: OfferCsvResult = {
+      ...result,
+      meta: { ...result.meta, supplier: meta.supplier.trim() || undefined, offerNo: meta.offerNo.trim() || undefined, date: meta.date.trim() || undefined, currency: meta.currency.trim() || undefined },
+    };
+    const target: OfferTarget = targetKind === "current" ? { kind: "current", parentId: parentId || undefined }
+      : targetKind === "newLv" ? { kind: "newLv", name: newName.trim() }
+      : bidderId === "__new" ? { kind: "bidder", newName: bidderName.trim() } : { kind: "bidder", bidderId };
+    onImport({ csv, excludedLines: excluded, target, markup: targetKind !== "bidder" && markup.trim() !== "" ? parseDecimalInput(markup)! : undefined });
   };
 
-  const conf = (c: number) => <span className={`conf ${c >= 0.8 ? "hi" : c >= 0.5 ? "mid" : "lo"}`}>{Math.round(c * 100)}</span>;
-
-  if (stage === "source") {
+  if (stage === "input") {
     return (
-      <Modal title={t("offer.title")} onClose={onClose} className="mid"
+      <Modal title={t("aiOffer.title")} onClose={onClose} className="mid"
         footer={<>
           <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
-          <button className="primary" disabled={!paste.trim() || busy} title={paste.trim() ? t("tip.offer.analyse") : t("why.pasteText")} onClick={() => analyse(paste, "text")}>{t("offer.analyse")}</button>
+          <button className="primary" disabled={!paste.trim()} title={paste.trim() ? t("tip.aiOffer.check") : t("aiOffer.why.paste")} onClick={check}>{t("aiOffer.check")}</button>
         </>}>
-        <p>
-          <button className="primary" disabled={busy} title={t("tip.offer.pick")} onClick={pick}>{busy ? t("offer.reading") : t("offer.pickFile")}</button>{" "}
-          <small className="hint">{t("offer.fileTypes")}</small>
-        </p>
-        <label className="field wide"><span>{t("offer.pasteLabel")}</span>
-          <textarea className="offer-paste" value={paste} placeholder={t("offer.pastePlaceholder")} onChange={(e) => setPaste(e.target.value)} />
-        </label>
-        <div className="note-box">{t("offer.remixNote")}</div>
+        <h4 className="ai-step">{t("aiOffer.step1")}</h4>
+        <p className="ai-intro">{t("aiOffer.intro")}</p>
+        <div className="ai-prompt-bar">
+          <label className="field"><span>{t("aiOffer.promptLang")}</span>
+            <select value={promptLang} onChange={(e) => setPromptLang(e.target.value as "de" | "en")} title={t("tip.aiOffer.promptLang")}>
+              <option value="de">Deutsch</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <button className="primary" onClick={copy} title={t("tip.aiOffer.copy")}>{t("aiOffer.copy")}</button>
+          {copied && <span className="sum-ok" role="status">✓ {t("aiOffer.copied")}</span>}
+        </div>
+        <textarea ref={promptRef} className="ai-prompt" readOnly value={prompt} aria-label={t("aiOffer.prompt")} onFocus={(e) => e.currentTarget.select()} />
+        <h4 className="ai-step">{t("aiOffer.step2")}</h4>
+        <textarea className="offer-paste" value={paste} placeholder={t("aiOffer.pastePlaceholder")} aria-label={t("aiOffer.pasteLabel")} onChange={(e) => setPaste(e.target.value)} />
       </Modal>
     );
   }
 
   return (
-    <Modal title={t("offer.reviewTitle", { file: file ?? t("offer.pasted") })} onClose={onClose} className="wide"
+    <Modal title={t("aiOffer.reviewTitle")} onClose={onClose} className="wide"
       footer={<>
-        <button title={t("tip.offer.back")} onClick={() => setStage("source")}>{t("offer.back")}</button>
+        <button title={t("tip.aiOffer.back")} onClick={() => setStage("input")}>{t("offer.back")}</button>
         <div className="spacer" />
         <button onClick={onClose} title={t("tip.dlg.cancel")}>{t("dlg.cancel")}</button>
-        <button className="primary" disabled={!canImport} title={t("tip.offer.import")} onClick={doImport}>{t("offer.import", { n: rows.filter((r) => r.on && !r.item.isHeading).length })}</button>
+        <button className="primary" disabled={!canImport} title={canImport ? t("tip.offer.import") : importWhy} onClick={doImport}>{t("offer.import", { n: itemCount })}</button>
       </>}>
       <div className="offer-split">
-        <div className="offer-raw" ref={rawRef} aria-label={t("offer.rawText")}>
-          {lines.map((l, i) => (
-            <div key={i} data-ln={i} className={hotLines && i >= hotLines[0] && i <= hotLines[1] ? "hot" : hit.has(i) ? "hit" : ""}>
-              <span className="ln">{i + 1}</span>{l || " "}
-            </div>
-          ))}
+        <div className="offer-raw" ref={rawRef} aria-label={t("aiOffer.csvText")}>
+          {lines.map((l, i) => {
+            const ln = i + 1;
+            return (
+              <div key={ln} data-ln={ln} className={[hot === ln ? "hot" : lineClass.get(ln) ?? "", exSet.has(ln) ? "excl" : ""].join(" ")} onClick={() => setHot(ln)}>
+                <span className="ln">{ln}</span>{l || " "}
+              </div>
+            );
+          })}
         </div>
         <div className="offer-right">
-          <div className="offer-head">
+          <div className="offer-head ai">
             <label className="field"><span>{t("offer.supplier")}</span><input value={meta.supplier} onChange={(e) => setMeta({ ...meta, supplier: e.target.value })} /></label>
             <label className="field"><span>{t("offer.offerNo")}</span><input value={meta.offerNo} onChange={(e) => setMeta({ ...meta, offerNo: e.target.value })} /></label>
             <label className="field"><span>{t("offer.date")}</span><input value={meta.date} onChange={(e) => setMeta({ ...meta, date: e.target.value })} /></label>
+            <label className="field"><span>{t("aiOffer.currency")}</span><input value={meta.currency} maxLength={3} onChange={(e) => setMeta({ ...meta, currency: e.target.value.toUpperCase() })} /></label>
           </div>
-          {parsed && parsed.warnings.length > 0 && <div className="warn-cell">{parsed.warnings.map((w) => t(w)).join(" · ")}</div>}
           <div className="offer-items">
             <table>
               <thead><tr>
                 <th /><th>{t("col.oz")}</th><th>{t("col.shortText")}</th><th>{t("col.quantity")}</th><th>{t("col.unit")}</th>
-                <th>{t("col.unitPrice")}</th><th>{t("col.total")}</th><th title={t("offer.confidence")}>%</th><th>{t("offer.warnings")}</th>
+                <th>{t("col.unitPrice")}</th><th>{t("col.total")}</th><th>{t("offer.warnings")}</th>
               </tr></thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i} className={`${r.on ? "" : "off"} ${r.item.isHeading ? "head" : ""} ${hot === i ? "sel" : ""}`} onFocus={() => setHot(i)} onClick={() => setHot(i)}>
-                    <td><input type="checkbox" checked={r.on} aria-label={t("offer.include")} onChange={(e) => setRow(i, { on: e.target.checked })} /></td>
-                    <td style={{ width: 64 }}><input value={r.oz} onChange={(e) => setRow(i, { oz: e.target.value })} /></td>
-                    <td><input value={r.shortText} onChange={(e) => setRow(i, { shortText: e.target.value })} title={r.item.longText} /></td>
-                    {r.item.isHeading ? <td colSpan={4} className="muted"><small>{t("offer.heading")}</small></td> : <>
-                      <td className="num" style={{ width: 70 }}><input value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value })} /></td>
-                      <td style={{ width: 52 }}><input value={r.unit} maxLength={4} onChange={(e) => setRow(i, { unit: e.target.value })} /></td>
-                      <td className="num" style={{ width: 86 }}><input value={r.unitPrice} onChange={(e) => setRow(i, { unitPrice: e.target.value })} /></td>
-                      <td className="num" style={{ width: 92 }}><input value={r.total} onChange={(e) => setRow(i, { total: e.target.value })} /></td>
-                    </>}
-                    <td>{conf(r.item.confidence)}</td>
-                    <td className="warn-cell">{[r.item.optional ? t("offer.optional") : "", ...r.item.warnings.map((w) => t(w))].filter(Boolean).join(", ")}</td>
+                {rows.map((r) => r.kind === "group" ? (
+                  <tr key={r.line} className={`head ${hot === r.line ? "sel" : ""}`} onClick={() => setHot(r.line)}>
+                    <td /><td><b>{r.oz}</b></td><td colSpan={4}><b>{r.title}</b></td>
+                    <td className="num"><b>{fmt(r.computed)}</b></td>
+                    <td className="warn-cell">{r.subtotal !== undefined ? `${t("aiOffer.subtotal")}: ${fmt(r.subtotal)}` : ""}</td>
+                  </tr>
+                ) : (
+                  <tr key={r.it.line} className={`${exSet.has(r.it.line) ? "off" : ""} ${hot === r.it.line ? "sel" : ""}`} onClick={() => setHot(r.it.line)}>
+                    <td><input type="checkbox" checked={!exSet.has(r.it.line)} aria-label={t("offer.include")} title={t("tip.aiOffer.include")} onChange={(e) => toggleLine(r.it.line, !e.target.checked)} /></td>
+                    <td>{r.it.oz}</td>
+                    <td title={r.it.longText}>{r.it.shortText}{r.it.optional && <span className="tag-opt" title={t("aiOffer.optionalTip")}>{t("aiOffer.optional")}</span>}</td>
+                    <td className="num">{fmt(r.it.qty, 3)}</td>
+                    <td>{r.it.unit}</td>
+                    <td className="num">{fmt(r.it.unitPrice)}</td>
+                    <td className={`num ${r.it.optional ? "paren" : ""}`}>{fmt(r.it.total)}</td>
+                    <td className="warn-cell">{openIssues.filter((i) => i.line === r.it.line).map((i) => i.message).join(", ")}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <div className="ai-issues">
+            <div className="ai-issues-head">
+              {t("aiOffer.issues")}: {openIssues.length === 0 ? <span className="sum-ok">✓ {t("aiOffer.noIssues")}</span> : <span className={blocking.length ? "sum-bad" : ""}>{t("aiOffer.issueCount", { e: blocking.length, w: openIssues.length - blocking.length })}</span>}
+              {ignored.size > 0 && <small className="hint"> {t("aiOffer.ignoredCount", { n: ignored.size })}</small>}
+            </div>
+            {openIssues.length > 0 && (
+              <table>
+                <thead><tr><th>{t("aiOffer.line")}</th><th>{t("aiOffer.message")}</th><th>{t("aiOffer.expected")}</th><th>{t("aiOffer.actual")}</th><th /></tr></thead>
+                <tbody>
+                  {openIssues.map((i) => (
+                    <tr key={i.id} className={i.severity === "error" ? "err" : "warnl"} onClick={() => i.line > 0 && setHot(i.line)}>
+                      <td>{i.line || t("aiOffer.wholeOffer")}</td>
+                      <td>{i.message}</td>
+                      <td className="num">{fmt(i.expected)}</td>
+                      <td className="num">{fmt(i.actual)}</td>
+                      <td className="ai-issue-btns">
+                        <button onClick={(e) => { e.stopPropagation(); ignore(i); }} title={t("tip.aiOffer.skip")}>{t("aiOffer.skip")}</button>
+                        <button disabled={i.line === 0 || !result?.items.some((x) => x.line === i.line)} onClick={(e) => { e.stopPropagation(); toggleLine(i.line, true); }}
+                          title={result?.items.some((x) => x.line === i.line) ? t("tip.aiOffer.exclude") : t("aiOffer.why.noItemLine")}>{t("aiOffer.exclude")}</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
           <div className="offer-foot">
-            <span>{t("offer.sumItems")}: <b>{formatNumber(sum.toString(), 2, locale)}</b></span>
-            {net !== undefined && <span className={sumOk ? "sum-ok" : "sum-bad"}>{t("offer.sumOffer")}: <b>{formatNumber(net, 2, locale)}</b> {sumOk ? "✓" : `(${formatNumber(sum.minus(D(net)).toString(), 2, locale)})`}</span>}
-            <label className="field"><span>{t("offer.markup")}</span><input className="num" style={{ width: 70 }} value={markup} onChange={(e) => setMarkup(e.target.value)} placeholder="0" /></label>
+            <span>{t("offer.sumItems")}: <b>{fmt(result?.computedNet)}</b></span>
+            {net !== undefined && <span className={sumOk ? "sum-ok" : "sum-bad"}>{t("offer.sumOffer")}: <b>{fmt(net)}</b> {sumOk ? "✓" : `(${fmt(D(result!.computedNet).minus(D(net)).toString())})`}</span>}
+            <label className="field"><span>{t("offer.markup")}</span>
+              <input className="num" style={{ width: 70 }} value={markup} disabled={targetKind === "bidder"} title={targetKind === "bidder" ? t("aiOffer.why.markupBidder") : t("tip.aiOffer.markup")} onChange={(e) => setMarkup(e.target.value)} placeholder="0" />
+            </label>
             <label className="field"><span>{t("offer.target")}</span>
-              <select value={targetKind} onChange={(e) => setTargetKind(e.target.value as "current" | "newLv")}>
+              <select value={targetKind} onChange={(e) => setTargetKind(e.target.value as TargetKind)} title={t("tip.aiOffer.target")}>
                 <option value="current" disabled={!lv}>{t("offer.target.current")}</option>
                 <option value="newLv">{project ? t("offer.target.newLvProject") : t("offer.target.newLv")}</option>
+                <option value="bidder" disabled={!lv}>{t("aiOffer.target.bidder")}</option>
               </select>
             </label>
-            {targetKind === "current" ? (
+            {targetKind === "current" && (
               <label className="field"><span>{t("offer.group")}</span>
                 <select value={parentId} onChange={(e) => setParentId(e.target.value)}>
                   <option value="">{t("offer.group.top")}</option>
                   {groups.map((g) => <option key={g.id} value={g.id} disabled={!g.ok}>{g.label}</option>)}
                 </select>
               </label>
-            ) : (
-              <label className="field"><span>{t("offer.newLvName")}</span><input value={newName} onChange={(e) => setNewName(e.target.value)} /></label>
             )}
+            {targetKind === "newLv" && <label className="field"><span>{t("offer.newLvName")}</span><input value={newName} onChange={(e) => setNewName(e.target.value)} /></label>}
+            {targetKind === "bidder" && lv && <>
+              <label className="field"><span>{t("aiOffer.bidder")}</span>
+                <select value={bidderId} onChange={(e) => setBidderId(e.target.value)}>
+                  {lv.bidders.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  <option value="__new">{t("aiOffer.newBidder")}</option>
+                </select>
+              </label>
+              {bidderId === "__new" && <label className="field"><span>{t("aiOffer.bidderName")}</span><input value={bidderName} onChange={(e) => setBidderName(e.target.value)} /></label>}
+            </>}
           </div>
-          <div className="note-box">{t("offer.remixNote")}</div>
+          {match && (
+            <div className={match.unmatchedLines.length ? "warn-cell" : "sum-ok"}>
+              {t("aiOffer.matched", { n: Object.keys(match.prices).length })}
+              {match.unmatchedLines.length > 0 && <> {t("aiOffer.unmatched", { list: match.unmatchedLines.map((l) => { const it = result?.items.find((x) => x.line === l); return `${l} ${it?.oz ?? ""} ${it?.shortText ?? ""}`.trim(); }).join("; ") })}</>}
+            </div>
+          )}
         </div>
       </div>
     </Modal>
