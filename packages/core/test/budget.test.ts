@@ -238,16 +238,18 @@ describe.skipIf(!has)("budget export from BEC fixtures", () => {
 });
 
 describe("budget logo and company footer", () => {
-  it("escapes and splits the footer within Excel's 255 character limit", async () => {
+  it("keeps every text footer within Excel's 255 character limit in total", async () => {
     const { buildExcelFooter, DEFAULT_COMPANY_FOOTER } = await import("../src");
-    const f = buildExcelFooter(DEFAULT_COMPANY_FOOTER, "Seite &P / &N", { font: "Arial Narrow", size: 6 });
-    expect(f.startsWith('&L&"Arial Narrow"&6Cheil Germany GmbH, Frankfurter Straße 4, 65760 Eschborn\nGeschäftsführung')).toBe(true);
-    expect(f).toContain("&R");
-    for (const sec of f.split(/&[LCR](?=&)/)) expect(sec.length).toBeLessThanOrEqual(255);
+    const f = buildExcelFooter(DEFAULT_COMPANY_FOOTER, "Page &P / &N", { font: "Arial Narrow", size: 6 });
+    expect(f.length).toBeLessThanOrEqual(255);
+    expect(f.startsWith("&L&6Cheil Germany GmbH")).toBe(true);
+    expect(f).toContain("&R&8Page &P / &N");
+    const short = buildExcelFooter("Firma\nOrt", "Seite &P", { font: "Arial Narrow", size: 6 });
+    expect(short).toBe('&L&"Arial Narrow"&6Firma\nOrt&R&"Arial Narrow"&8Seite &P');
     const long = buildExcelFooter(Array.from({ length: 6 }, (_, i) => `Zeile ${i} A & B ${"x".repeat(50)}`).join("\n"), "&P");
-    expect(long).toContain("&C");
     expect(long).toContain("A && B");
-    for (const sec of long.split(/&[LCR](?=&)/)) expect(sec.length).toBeLessThanOrEqual(255);
+    expect(long.length).toBeLessThanOrEqual(255);
+    for (const company of ["&".repeat(400), "x".repeat(1000), "a\n".repeat(300), ""]) expect(buildExcelFooter(company, "Page &P / &N", { font: "Arial Narrow" }).length).toBeLessThanOrEqual(255);
   });
 
   it("puts the logo and the footer into the local layout, and can switch both off", async () => {

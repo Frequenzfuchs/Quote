@@ -23,7 +23,7 @@ import type { ForeignCurrency } from "./sidecar";
 import { htmlToPlain } from "./text";
 import { CHEIL_LOGO_PNG } from "./assets/cheilLogo";
 import { logoBoxCm, logoSize } from "./logo";
-import { addHeaderImage } from "./xlsxHeaderImage";
+import { addHeaderFooterImages } from "./xlsxHeaderImage";
 import { errorInfo, log } from "./log";
 
 export type BudgetLayout = "international" | "local";
@@ -63,6 +63,13 @@ export interface BudgetExportOptions {
    * Default CHEIL_LOGO_PNG, null = no logo.
    */
   logo?: Uint8Array | null;
+  /**
+   * Company text as a picture (PNG) in the left page footer of the local layout.
+   * Excel allows only 255 characters in a text footer, so the long company text
+   * is printed as an image. Without it (or without company text) the text footer
+   * is used, shortened to fit. widthPt/heightPt are the printed size.
+   */
+  footerImage?: { bytes: Uint8Array; type: "png"; widthPt: number; heightPt: number } | null;
 }
 
 /* =================================================================== texts */
@@ -185,8 +192,15 @@ Geschäftsführung: Kee Minsoo, Tai Hai Kim, Kyung Mo Lee, Daehoon Park
 Commercial Register/Gerichtsstand: Königstein im Taunus
 Handelsregister: HRB 6360 | USt-IdNr.: DE237911006`;
 
-/** Excel limits each header/footer section to 255 characters. */
-export const EXCEL_HF_SECTION_MAX = 255;
+/**
+ * Excel limits a header or footer to 255 characters in total: all sections
+ * (&L, &C, &R) together, format codes included, counted after XML decoding.
+ * If it is longer, Excel drops the whole headerFooter element (and with it the
+ * &G pictures) and reports a repaired file.
+ */
+export const EXCEL_HF_MAX = 255;
+/** @deprecated use EXCEL_HF_MAX */
+export const EXCEL_HF_SECTION_MAX = EXCEL_HF_MAX;
 
 /** Escapes text for an Excel header/footer section ("&" becomes "&&", CRLF becomes LF). */
 export function escapeHeaderFooter(text: string): string {
@@ -194,27 +208,37 @@ export function escapeHeaderFooter(text: string): string {
 }
 
 /**
- * Builds an Excel footer: company text left (small font), page number right.
- * If the left section would exceed 255 characters, the lines are split onto the
- * left and centre sections; text that still does not fit is cut.
+ * Builds an Excel text footer: company text left (small font), page number
+ * right. The result is never longer than 255 characters: first the font name
+ * codes are dropped, then the longest lines are shortened with "…".
  */
 export function buildExcelFooter(company: string | null | undefined, pageCode: string, opts: { font?: string; size?: number; pageSize?: number } = {}): string {
-  const fontCode = `${opts.font ? `&"${opts.font}"` : ""}&${opts.size ?? 6}`;
-  const right = `&R${opts.font ? `&"${opts.font}"` : ""}&${opts.pageSize ?? 8}${pageCode}`;
-  if (!company || !company.trim()) return right;
-  const lines = escapeHeaderFooter(company.trim()).split("\n");
-  const section = (ls: string[]) => `${fontCode}${ls.join("\n")}`;
-  const max = EXCEL_HF_SECTION_MAX;
-  if (section(lines).length <= max) return `&L${section(lines)}${right}`;
-  let cut = lines.length;
-  while (cut > 1 && section(lines.slice(0, cut)).length > max) cut--;
-  const left = section(lines.slice(0, cut)).slice(0, max);
-  let centre = section(lines.slice(cut));
-  if (centre.length > max) {
-    log.warn("budget", "Seitenfuß zu lang, gekürzt", { length: company.length });
-    centre = centre.slice(0, max).replace(/&+$/, "");
+  const size = opts.size ?? 6;
+  const pageSize = opts.pageSize ?? 8;
+  const fontCode = opts.font ? `&"${opts.font}"` : "";
+  const max = EXCEL_HF_MAX;
+  const rightWith = `&R${fontCode}&${pageSize}${pageCode}`;
+  const rightPlain = `&R&${pageSize}${pageCode}`;
+  const clampRight = (r: string) => (r.length > max ? r.slice(0, max).replace(/&$/, "") : r);
+  if (!company || !company.trim()) return clampRight(rightWith);
+  const raw = company.trim().replace(/\r\n?/g, "\n").split("\n");
+  const build = (ls: string[], withFont: boolean) => `&L${withFont ? fontCode : ""}&${size}${ls.map(escapeHeaderFooter).join("\n")}${withFont ? rightWith : rightPlain}`;
+  if (build(raw, true).length <= max) return build(raw, true);
+  if (build(raw, false).length <= max) return build(raw, false);
+  // Still too long: shorten the longest line step by step.
+  const ls = [...raw];
+  let guard = 0;
+  while (build(ls, false).length > max && guard++ < 5000) {
+    let k = 0;
+    ls.forEach((l, i) => {
+      if (l.length > ls[k].length) k = i;
+    });
+    if (!ls[k].length) break;
+    ls[k] = ls[k].replace(/…$/, "").slice(0, -1).trimEnd() + "…";
   }
-  return `&L${left}&C${centre}${right}`;
+  log.warn("budget", "Seitenfuß zu lang, gekürzt", { length: company.length });
+  const out = build(ls, false);
+  return out.length <= max ? out : clampRight(rightPlain);
 }
 
 /** Excel's maximum row height in points. Taller rows make Excel repair the file. */
@@ -300,17 +324,20 @@ async function exportBudgetXlsxInner(projectIn: Project | null, lvs: Lv[], layou
   else buildInternational(wb, ctx);
   const buf = new Uint8Array((await wb.xlsx.writeBuffer()) as ArrayBuffer);
   if (layout !== "local") return buf;
-  // Logo in the page header of the overview and every LV sheet, so it prints on every page.
+  // Logo in the page header and company text as picture in the page footer of
+  // the overview and every LV sheet, so they print on every page.
   const logo = ctx.opts.logo === undefined ? CHEIL_LOGO_PNG : ctx.opts.logo;
   const size = logo && logo.length ? logoSize(logo) : null;
-  if (!logo || !size) {
-    if (logo && logo.length) log.warn("budget", "Logo ist kein PNG oder JPEG und wird weggelassen", { bytes: logo.length });
-    return buf;
-  }
-  const box = logoBoxCm(size);
+  if (logo && logo.length && !size) log.warn("budget", "Logo ist kein PNG oder JPEG und wird weggelassen", { bytes: logo.length });
+  const footer = useFooterImage(ctx) ? ctx.opts.footerImage! : null;
+  if (!size && !footer) return buf;
+  const box = size ? logoBoxCm(size) : null;
   const cmToPt = 72 / 2.54;
   const sheetNumbers = Array.from({ length: lvs.length + 1 }, (_, i) => i + 1);
-  return addHeaderImage(buf, sheetNumbers, { bytes: logo, type: size.type, widthPt: box.widthCm * cmToPt, heightPt: box.heightCm * cmToPt });
+  return addHeaderFooterImages(buf, sheetNumbers, {
+    header: logo && size && box ? { bytes: logo, type: size.type, widthPt: box.widthCm * cmToPt, heightPt: box.heightCm * cmToPt } : null,
+    footer,
+  });
 }
 
 /* ================================================================== local */
@@ -408,6 +435,13 @@ export function paginate(heights: (r: number) => number, lastRow: number, titleR
   return breaks;
 }
 
+/** True if the company footer is printed as a picture. */
+function useFooterImage(ctx: Ctx): boolean {
+  const company = ctx.opts.footer === undefined ? DEFAULT_COMPANY_FOOTER : ctx.opts.footer;
+  const f = ctx.opts.footerImage;
+  return !!(company && company.trim() && f && f.bytes?.length && f.widthPt > 0 && f.heightPt > 0);
+}
+
 function localPage(ws: Ws, ctx: Ctx, lastRow: number, titleRow?: number, hints: PageHints = newHints()): void {
   LOCAL_WIDTHS.forEach((w, i) => (ws.getColumn(i + 1).width = w));
   ws.views = [{ showGridLines: false }];
@@ -423,7 +457,7 @@ function localPage(ws: Ws, ctx: Ctx, lastRow: number, titleRow?: number, hints: 
     margins: { ...LOCAL_PAGE.margins },
   };
   const company = ctx.opts.footer === undefined ? DEFAULT_COMPANY_FOOTER : ctx.opts.footer;
-  ws.headerFooter = { oddFooter: buildExcelFooter(company, ctx.t.page, { font: AN, size: 6, pageSize: 8 }) };
+  ws.headerFooter = { oddFooter: useFooterImage(ctx) ? `&L&G&R&"${AN}"&8${ctx.t.page}` : buildExcelFooter(company, ctx.t.page, { font: AN, size: 6, pageSize: 8 }) };
   const heights = (r: number) => ws.getRow(r).height || LOCAL_PAGE.defaultRowPt;
   for (const b of paginate(heights, lastRow, titleRow, hints)) ws.getRow(b).addPageBreak();
 }
@@ -674,7 +708,7 @@ function buildGate(wb: ExcelJS.Workbook, ctx: Ctx, sheets: LvSheetResult[], vatR
   head.forEach((h, i) => {
     const c = ws.getRow(1).getCell(i + 1);
     c.value = h;
-    style(c, { font: { name: AN, size: 11, bold: true }, align: { horizontal: "center", vertical: "middle" }, border: allBorders });
+    style(c, { font: { name: AN, size: 11, bold: true }, align: { horizontal: "center", vertical: "middle" }, border: { bottom: thinGrey } });
   });
   let r = 2;
   sheets.forEach((s, i) => {
@@ -687,7 +721,7 @@ function buildGate(wb: ExcelJS.Workbook, ctx: Ctx, sheets: LvSheetResult[], vatR
     setF(row.getCell(5), `C${r}*D${r}`, num(s.grand));
     for (let c = 1; c <= 5; c++) {
       const cell = row.getCell(c);
-      style(cell, { font: { name: AN, size: 10 }, border: allBorders, align: { horizontal: c === 2 ? "left" : "center", vertical: "middle", wrapText: c === 2 } });
+      style(cell, { font: { name: AN, size: 10 }, border: { bottom: thinGrey }, align: { horizontal: c === 2 ? "left" : "center", vertical: "middle", wrapText: c === 2 } });
       if (c >= 4) cell.numFmt = money;
     }
     row.height = rowPt(Math.max(20, lines(desc, 60) * 13));
@@ -702,11 +736,12 @@ function buildGate(wb: ExcelJS.Workbook, ctx: Ctx, sheets: LvSheetResult[], vatR
     [t.gateTotal, `E${first}+E${first + 1}`, net.plus(vat)],
   ];
   for (const [label, f, v] of rows) {
+    const lastGate = label === t.gateTotal;
     ws.mergeCells(`C${r}:D${r}`);
     ws.getCell(`C${r}`).value = label;
-    style(ws.getCell(`C${r}`), { font: { name: AN, size: 10, bold: true }, align: { horizontal: "right" }, border: allBorders });
+    style(ws.getCell(`C${r}`), { font: { name: AN, size: 10, bold: true }, align: { horizontal: "right" } });
     setF(ws.getCell(`E${r}`), f, num(v));
-    style(ws.getCell(`E${r}`), { font: { name: AN, size: 10, bold: true }, numFmt: money, border: allBorders });
+    style(ws.getCell(`E${r}`), { font: { name: AN, size: 10, bold: true }, numFmt: money, border: lastGate ? { top: thin, bottom: { style: "double" } } : { top: thin } });
     r++;
   }
   ws.views = [{ showGridLines: false }];

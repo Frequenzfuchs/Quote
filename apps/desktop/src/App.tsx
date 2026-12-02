@@ -6,7 +6,7 @@ import {
   partialImportFromExcel, readLv, removeNodes, renumber, renumberExecutionTexts, splitShares, StructureError, suggestOz, walk,
   type Id, type Lv, type LvNode, type TextKind, type GroupNode, canInsert,
   walk as walkNodes, addBidder, addOfferCsvToLv, applyBidderPrices, bidderPricesFromOfferCsv, errorInfo, log, applyClientPricesToCostEstimate, applyProjectSidecar, applySidecar, computeClientPrices, createProject, emptyLvExtras,
-  emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
+  DEFAULT_COMPANY_FOOTER, emptyProjectExtras, exportBudgetXlsx, extractProjectSidecar, extractSidecar, lvSidecarText, readSidecar, writeSidecar,
   type ForeignCurrency, type ProjectExtras, missingProjectMaster, currencyFromText, resetClientPrice, setClientTotal, setClientUnitPrice,
 } from "@ava/core";
 import { I18nContext, translator } from "./i18n";
@@ -35,6 +35,7 @@ const positionCount = (l: Lv) => { let n = 0; walkNodes(l.nodes, (x) => { if (x.
 import { useDocument, type Selection } from "./store";
 import { LvTable } from "./components/LvTable";
 import { Icon } from "./components/Icon";
+import { renderFooterImage } from "./footerImage";
 import { PropertiesPanel } from "./components/PropertiesPanel";
 import { PriceCheckView } from "./components/PriceCheckView";
 import { PriceComparisonView } from "./components/PriceComparisonView";
@@ -966,7 +967,10 @@ export default function App({ recoverOwn = false }: { recoverOwn?: boolean }) {
         }
         if (missing.length) info(t("budget.missing", { list: missing.join(", ") }));
         if (!lvs.length) throw new Error("budget.noLv");
+        // Company text as picture in the page footer (Excel text footers are limited to 255 characters).
+        const footerImage = f.layout === "local" ? await renderFooterImage(f.footer || DEFAULT_COMPANY_FOOTER) : null;
         return exportBudgetXlsx(project, lvs, f.layout, {
+          footerImage,
           language: f.language,
           currency: budgetCur,
           foreignCurrency: foreign,
